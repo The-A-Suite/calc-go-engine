@@ -1,0 +1,71 @@
+package formula
+
+import "github.com/The-A-Suite/calc-go-engine/cell"
+
+// OpCode is a bytecode opcode.
+type OpCode uint8
+
+const (
+	OpPushConst OpCode = iota // A = const index
+	OpLoadCell                // A = ref index (push scalar cell value)
+	OpLoadRange               // A = range index (push TypeReference)
+	OpAdd
+	OpSub
+	OpMul
+	OpDiv
+	OpPow
+	OpConcat
+	OpEq
+	OpNeq
+	OpLt
+	OpLte
+	OpGt
+	OpGte
+	OpNegate
+	OpPercent
+	OpJump     // A = absolute target instruction index
+	OpCall     // A = function id, B = arg count
+	OpCallLazy // A = function id, B = thunk table offset, C = arg count
+	OpHalt
+)
+
+// Instruction is a single bytecode operation.
+type Instruction struct {
+	Op OpCode
+	A  uint32
+	B  uint32
+	C  uint32
+}
+
+// ArgThunk is a compiled argument range [Start, End) inside Program.Code, used
+// by lazy functions to evaluate arguments on demand.
+type ArgThunk struct {
+	Start int
+	End   int
+}
+
+// RangeRect is a normalized rectangular reference.
+type RangeRect struct {
+	Sheet  uint16
+	R1, C1 uint32
+	R2, C2 uint32
+}
+
+// Const is a literal constant. Strings are interned by the VM at load time so
+// the compiler stays interner-free.
+type Const struct {
+	Type cell.ValueType
+	Num  float64
+	Bool bool
+	Err  cell.ErrorCode
+	Str  string
+}
+
+// Program is compiled bytecode plus its constant/ref/range pools.
+type Program struct {
+	Code   []Instruction
+	Consts []Const
+	Refs   []cell.Coord
+	Ranges []RangeRect
+	Thunks []ArgThunk
+}
