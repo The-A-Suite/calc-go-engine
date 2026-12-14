@@ -2,6 +2,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
 	"github.com/The-A-Suite/calc-go-engine/pkg/format"
@@ -276,4 +277,49 @@ func TestDateFunctionsInWorkbook(t *testing.T) {
 	wantNumber(t, wb, at(0, 1), 2024)
 	wantNumber(t, wb, at(0, 2), 7)
 	wantNumber(t, wb, at(0, 3), 9)
+}
+
+func TestClockInjectionInWorkbook(t *testing.T) {
+	wb := New()
+	wb.SetClock(func() time.Time { return time.Date(2024, 7, 9, 6, 0, 0, 0, time.UTC) })
+	mustSetFormula(t, wb, at(0, 0), "=TODAY()")
+	mustSetFormula(t, wb, at(0, 1), "=NOW()")
+	mustSetFormula(t, wb, at(0, 2), "=YEAR(A1)")
+	mustSetFormula(t, wb, at(0, 3), "=HOUR(B1)")
+
+	if _, err := wb.Calculate(); err != nil {
+		t.Fatalf("Calculate: %v", err)
+	}
+	wantNumber(t, wb, at(0, 0), 45482)
+	wantNumber(t, wb, at(0, 1), 45482.25)
+	wantNumber(t, wb, at(0, 2), 2024)
+	wantNumber(t, wb, at(0, 3), 6)
+}
+
+func TestReferenceFunctionsInWorkbook(t *testing.T) {
+	wb := New()
+	mustSetValue(t, wb, at(0, 0), cell.NewNumber(1)) // A1
+	mustSetValue(t, wb, at(1, 0), cell.NewNumber(2)) // A2
+	mustSetValue(t, wb, at(2, 0), cell.NewNumber(3)) // A3
+
+	mustSetFormula(t, wb, at(0, 1), "=SUM(OFFSET(A1,0,0,3,1))") // B1
+	mustSetFormula(t, wb, at(1, 1), `=INDIRECT("A2")`)          // B2
+	mustSetFormula(t, wb, at(2, 1), "=ROW()")                   // B3
+	mustSetFormula(t, wb, at(3, 1), "=COLUMN()")                // B4
+
+	data, err := wb.AddSheet("Data")
+	if err != nil {
+		t.Fatalf("AddSheet: %v", err)
+	}
+	mustSetValue(t, wb, cell.MakeCoord(data, 0, 0), cell.NewNumber(42))
+	mustSetFormula(t, wb, at(4, 1), `=INDIRECT("Data!A1")`) // B5
+
+	if _, err := wb.Calculate(); err != nil {
+		t.Fatalf("Calculate: %v", err)
+	}
+	wantNumber(t, wb, at(0, 1), 6)
+	wantNumber(t, wb, at(1, 1), 2)
+	wantNumber(t, wb, at(2, 1), 3)
+	wantNumber(t, wb, at(3, 1), 2)
+	wantNumber(t, wb, at(4, 1), 42)
 }

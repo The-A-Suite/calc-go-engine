@@ -72,6 +72,29 @@ func TestDateErrors(t *testing.T) {
 	}
 }
 
+func TestDate1904System(t *testing.T) {
+	cases := []struct {
+		serial  float64
+		pattern string
+		want    string
+	}{
+		{0, "yyyy-mm-dd", "1904-01-01"},
+		{0, "dddd", "Friday"},
+		{31, "yyyy-mm-dd", "1904-02-01"},
+		{43830, "yyyy-mm-dd", "2024-01-01"},
+	}
+	for _, c := range cases {
+		got, err := DateLocaleSystem(c.serial, c.pattern, English, Date1904)
+		if err != nil {
+			t.Errorf("DateLocaleSystem(%v, %q): %v", c.serial, c.pattern, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("DateLocaleSystem(%v, %q) = %q, want %q", c.serial, c.pattern, got, c.want)
+		}
+	}
+}
+
 func TestDateLocale(t *testing.T) {
 	var fr Locale
 	fr.Months[0] = "janvier"

@@ -47,7 +47,7 @@ func builtinText(vm *VM, args []Value) cell.CellValue {
 		err error
 	)
 	if format.IsDatePattern(pat) {
-		out, err = format.Date(num, pat)
+		out, err = format.DateLocaleSystem(num, pat, format.English, formatSys(vm.dateSystem))
 	} else {
 		out, err = format.Number(num, pat)
 	}

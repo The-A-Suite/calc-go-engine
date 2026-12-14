@@ -31,20 +31,27 @@ var errorLiterals = []string{
 
 // Lexer tokenizes a canonical (en-US) formula string.
 type Lexer struct {
-	src   string
-	pos   int
-	sheet uint16
+	src    string
+	pos    int
+	sheet  uint16
+	sheets SheetResolver
 }
 
 // NewLexer returns a lexer for src. A leading '=' is optional and ignored.
 func NewLexer(src string, sheet uint16) (*Lexer, error) {
+	return NewLexerWithSheets(src, sheet, nil)
+}
+
+// NewLexerWithSheets returns a lexer that can resolve sheet-qualified
+// references such as Sheet2!A1.
+func NewLexerWithSheets(src string, sheet uint16, sheets SheetResolver) (*Lexer, error) {
 	if len(src) > 0 && src[0] == '=' {
 		src = src[1:]
 	}
 	if len(src) > MaxFormulaChars {
 		return nil, fmt.Errorf("formula: exceeds %d characters", MaxFormulaChars)
 	}
-	return &Lexer{src: src, sheet: sheet}, nil
+	return &Lexer{src: src, sheet: sheet, sheets: sheets}, nil
 }
 
 // Next returns the next token.
@@ -71,6 +78,8 @@ func (l *Lexer) Next() (Token, error) {
 		return l.lexNumber()
 	case c == '"':
 		return l.lexString()
+	case c == '\'':
+		return l.lexQuotedSheet()
 	case c == '#':
 		return l.lexError()
 	case isIdentStart(c):
@@ -214,6 +223,19 @@ func (l *Lexer) lexIdent() (Token, error) {
 	text := l.src[start:l.pos]
 	upper := strings.ToUpper(text)
 
+	// "Sheet1!A1" or "Sheet1!Name" is a qualified reference/name.
+	if bang := l.peekBang(); bang >= 0 {
+		if l.sheets == nil {
+			return Token{}, fmt.Errorf("formula: sheet-qualified reference without a sheet table at %d", start)
+		}
+		id, ok := l.sheets.SheetID(text)
+		if !ok {
+			return Token{}, fmt.Errorf("formula: unknown sheet %q at %d", text, start)
+		}
+		l.pos = bang + 1
+		return l.qualified(id)
+	}
+
 	// A following '(' (ignoring spaces) makes this a function call, including
 	// TRUE()/FALSE(), which are therefore not boolean literals.
 	if l.peekCall() {
@@ -226,6 +248,82 @@ func (l *Lexer) lexIdent() (Token, error) {
 		return Token{Kind: TokRef, Text: text, Coord: coord, Pos: start}, nil
 	}
 	return Token{Kind: TokIdent, Text: upper, Pos: start}, nil
+}
+
+// lexQuotedSheet lexes a quoted sheet prefix such as 'My Sheet'! and attaches
+// the resolved sheet to the following token.
+func (l *Lexer) lexQuotedSheet() (Token, error) {
+	start := l.pos
+	l.pos++ // opening quote
+	var b strings.Builder
+	closed := false
+	for l.pos < len(l.src) {
+		c := l.src[l.pos]
+		if c == '\'' {
+			if l.pos+1 < len(l.src) && l.src[l.pos+1] == '\'' {
+				b.WriteByte('\'')
+				l.pos += 2
+				continue
+			}
+			l.pos++
+			closed = true
+			break
+		}
+		b.WriteByte(c)
+		l.pos++
+	}
+	if !closed {
+		return Token{}, fmt.Errorf("formula: unterminated sheet name at %d", start)
+	}
+	for l.pos < len(l.src) && (l.src[l.pos] == ' ' || l.src[l.pos] == '\t') {
+		l.pos++
+	}
+	if l.pos >= len(l.src) || l.src[l.pos] != '!' {
+		return Token{}, fmt.Errorf("formula: expected '!' after sheet name at %d", start)
+	}
+	l.pos++
+	if l.sheets == nil {
+		return Token{}, fmt.Errorf("formula: sheet-qualified reference without a sheet table at %d", start)
+	}
+	id, ok := l.sheets.SheetID(b.String())
+	if !ok {
+		return Token{}, fmt.Errorf("formula: unknown sheet %q at %d", b.String(), start)
+	}
+	return l.qualified(id)
+}
+
+// qualified lexes the token following a sheet prefix and records its sheet.
+func (l *Lexer) qualified(id uint16) (Token, error) {
+	tok, err := l.Next()
+	if err != nil {
+		return Token{}, err
+	}
+	if tok.Kind == TokEOF {
+		return Token{}, fmt.Errorf("formula: missing reference after sheet qualifier")
+	}
+	tok.Sheet = id
+	tok.HasSheet = true
+	if tok.Kind == TokRef {
+		tok.Coord = cell.MakeCoord(id, tok.Coord.Row(), tok.Coord.Col())
+	}
+	return tok, nil
+}
+
+// peekBang returns the position of a '!' after optional spaces, or -1.
+func (l *Lexer) peekBang() int {
+	i := l.pos
+	for i < len(l.src) {
+		switch l.src[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+			continue
+		}
+		break
+	}
+	if i < len(l.src) && l.src[i] == '!' {
+		return i
+	}
+	return -1
 }
 
 func (l *Lexer) peekCall() bool {

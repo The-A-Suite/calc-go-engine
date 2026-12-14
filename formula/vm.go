@@ -2,6 +2,7 @@ package formula
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
 	"github.com/The-A-Suite/calc-go-engine/intern"
@@ -13,6 +14,24 @@ type CellSource interface {
 	CellAt(coord cell.Coord) cell.CellValue
 }
 
+// SheetResolver is implemented by sources that can map a sheet name to its
+// index; INDIRECT uses it for sheet-qualified reference text.
+type SheetResolver interface {
+	SheetID(name string) (uint16, bool)
+}
+
+// NameBinding is a compiled defined-name body. Key identifies the binding
+// (scope + name) for cycle detection.
+type NameBinding struct {
+	Key  string
+	Prog *Program
+}
+
+// NameResolver resolves defined names visible from a sheet.
+type NameResolver interface {
+	ResolveName(sheet uint16, name string) (NameBinding, bool)
+}
+
 // Value is a runtime operand: either a scalar or a reference to a rectangle.
 type Value struct {
 	Val cell.CellValue
@@ -21,20 +40,69 @@ type Value struct {
 
 // VM executes compiled bytecode against a CellSource.
 type VM struct {
-	in          *intern.Interner
-	src         CellSource
-	prog        *Program
-	stack       []Value
-	inputLocale format.InputLocale
+	in           *intern.Interner
+	src          CellSource
+	prog         *Program
+	stack        []Value
+	inputLocale  format.InputLocale
+	dateSystem   cell.DateSystem
+	names        NameResolver
+	nameStack    map[string]bool
+	nameDepth    int
+	nameSheet    uint16
+	hasNameSheet bool
+	now          func() time.Time
+	cur          cell.Coord
+	hasCur       bool
 }
 
 // NewVM returns an execution context.
 func NewVM(in *intern.Interner, src CellSource) *VM {
-	return &VM{in: in, src: src, inputLocale: format.InputEN}
+	return &VM{
+		in:          in,
+		src:         src,
+		inputLocale: format.InputEN,
+		dateSystem:  cell.Date1900,
+		now:         time.Now,
+	}
+}
+
+// SetDateSystem selects the workbook date epoch used by date functions and
+// date formatting.
+func (vm *VM) SetDateSystem(sys cell.DateSystem) { vm.dateSystem = sys }
+
+// SetNames installs the defined-name resolver used by OpLoadName.
+func (vm *VM) SetNames(nr NameResolver) { vm.names = nr }
+
+// DateSystem reports the active workbook date epoch.
+func (vm *VM) DateSystem() cell.DateSystem { return vm.dateSystem }
+
+// formatSys maps the cell date system to pkg/format's equivalent.
+func formatSys(sys cell.DateSystem) format.DateSystem {
+	if sys == cell.Date1904 {
+		return format.Date1904
+	}
+	return format.Date1900
 }
 
 // SetInputLocale configures the separators used by text-to-number parsing.
 func (vm *VM) SetInputLocale(loc format.InputLocale) { vm.inputLocale = loc }
+
+// SetClock injects a deterministic clock for TODAY and NOW.
+func (vm *VM) SetClock(clock func() time.Time) {
+	if clock != nil {
+		vm.now = clock
+	}
+}
+
+// SetCurrentCell records the cell a formula is being evaluated in, enabling
+// zero-argument ROW/COLUMN and relative R1C1 references in INDIRECT.
+func (vm *VM) SetCurrentCell(c cell.Coord) {
+	vm.cur = c
+	vm.hasCur = true
+}
+
+func (vm *VM) currentCell() (cell.Coord, bool) { return vm.cur, vm.hasCur }
 
 func (vm *VM) resolve(id uint32) string { return vm.in.Get(id) }
 
@@ -85,11 +153,37 @@ func (vm *VM) constValue(k Const) cell.CellValue {
 func (vm *VM) Run(p *Program) (cell.CellValue, error) {
 	vm.prog = p
 	vm.stack = vm.stack[:0]
+	if vm.nameStack != nil {
+		clear(vm.nameStack)
+	}
+	vm.nameDepth = 0
 	v, err := vm.exec(0, len(p.Code))
 	if err != nil {
 		return cell.CellValue{}, err
 	}
 	return vm.scalar(v), nil
+}
+
+// evalProgram runs a nested program (a defined-name body) while preserving the
+// caller's program pointer.
+func (vm *VM) evalProgram(p *Program) (Value, error) {
+	saved := vm.prog
+	vm.prog = p
+	v, err := vm.exec(0, len(p.Code))
+	vm.prog = saved
+	return v, err
+}
+
+// nameLookupSheet is the sheet used to resolve an unqualified name: the
+// enclosing name's scope during expansion, otherwise the current cell's sheet.
+func (vm *VM) nameLookupSheet() uint16 {
+	if vm.hasNameSheet {
+		return vm.nameSheet
+	}
+	if c, ok := vm.currentCell(); ok {
+		return c.Sheet()
+	}
+	return 0
 }
 
 // EvalThunk evaluates a compiled argument thunk on demand.
@@ -221,6 +315,59 @@ func (vm *VM) exec(start, end int) (Value, error) {
 				return Value{}, err
 			}
 			vm.push(Value{Val: res})
+
+		case OpCallRef:
+			argc := int(ins.B)
+			if argc > len(vm.stack)-base {
+				return Value{}, fmt.Errorf("formula: stack underflow on call")
+			}
+			args := make([]Value, argc)
+			copy(args, vm.stack[len(vm.stack)-argc:])
+			vm.stack = vm.stack[:len(vm.stack)-argc]
+			fn := builtinByID(uint16(ins.A))
+			if fn == nil || fn.RefFn == nil {
+				return Value{}, fmt.Errorf("formula: invalid reference function id %d", ins.A)
+			}
+			vm.push(fn.RefFn(vm, args))
+
+		case OpLoadName:
+			nr := p.Names[ins.A]
+			sheet := vm.nameLookupSheet()
+			if nr.Sheet >= 0 {
+				sheet = uint16(nr.Sheet)
+			}
+			if vm.names == nil {
+				vm.push(Value{Val: cell.NewError(cell.ErrName)})
+				continue
+			}
+			b, ok := vm.names.ResolveName(sheet, nr.Name)
+			if !ok {
+				vm.push(Value{Val: cell.NewError(cell.ErrName)})
+				continue
+			}
+			if vm.nameStack[b.Key] {
+				vm.push(Value{Val: cell.NewError(cell.ErrName)})
+				continue
+			}
+			if vm.nameDepth >= MaxNestingDepth {
+				vm.push(Value{Val: cell.NewError(cell.ErrNum)})
+				continue
+			}
+			if vm.nameStack == nil {
+				vm.nameStack = make(map[string]bool)
+			}
+			vm.nameStack[b.Key] = true
+			vm.nameDepth++
+			savedSheet, savedHas := vm.nameSheet, vm.hasNameSheet
+			vm.nameSheet, vm.hasNameSheet = sheet, true
+			v, err := vm.evalProgram(b.Prog)
+			vm.nameSheet, vm.hasNameSheet = savedSheet, savedHas
+			delete(vm.nameStack, b.Key)
+			vm.nameDepth--
+			if err != nil {
+				return Value{}, err
+			}
+			vm.push(v)
 
 		case OpHalt:
 			ip = end

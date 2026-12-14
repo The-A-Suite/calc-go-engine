@@ -34,11 +34,13 @@ const (
 
 // Token is a single lexical token.
 type Token struct {
-	Kind  TokenKind
-	Text  string
-	Num   float64
-	Bool  bool
-	Err   cell.ErrorCode
-	Coord cell.Coord
-	Pos   int
+	Kind     TokenKind
+	Text     string
+	Num      float64
+	Bool     bool
+	Err      cell.ErrorCode
+	Coord    cell.Coord
+	Sheet    uint16 // resolved sheet for a qualified reference or name
+	HasSheet bool
+	Pos      int
 }

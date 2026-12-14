@@ -325,7 +325,7 @@ func builtinValue(vm *VM, args []Value) cell.CellValue {
 	case cell.TypeBool:
 		return cell.NewError(cell.ErrValue)
 	}
-	f, ok := parseValueText(vm.resolve(v.Handle), vm.inputLocale)
+	f, ok := parseValueText(vm.resolve(v.Handle), vm.inputLocale, vm.dateSystem)
 	if !ok {
 		return cell.NewError(cell.ErrValue)
 	}
@@ -335,7 +335,7 @@ func builtinValue(vm *VM, args []Value) cell.CellValue {
 // parseValueText parses the text forms VALUE accepts: decimals with grouping,
 // currency symbols and percents, parentheses for negatives, ISO/en-US dates,
 // clocks (with optional AM/PM) and date-time combinations.
-func parseValueText(s string, loc format.InputLocale) (float64, bool) {
+func parseValueText(s string, loc format.InputLocale, sys cell.DateSystem) (float64, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return 0, false
@@ -346,7 +346,7 @@ func parseValueText(s string, loc format.InputLocale) (float64, bool) {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
 
-	if f, ok := parseDateTimeText(s); ok {
+	if f, ok := parseDateTimeText(s, sys); ok {
 		if neg {
 			f = -f
 		}
@@ -399,9 +399,9 @@ func normalizeNumberText(s string, loc format.InputLocale) string {
 	return b.String()
 }
 
-func parseDateTimeText(s string) (float64, bool) {
+func parseDateTimeText(s string, sys cell.DateSystem) (float64, bool) {
 	if i := strings.IndexByte(s, 'T'); i > 0 {
-		if d, ok := parseDateSerial(s[:i]); ok {
+		if d, ok := parseDateSerial(s[:i], sys); ok {
 			if t, ok := parseClock(strings.TrimSpace(s[i+1:])); ok {
 				return float64(d) + t, true
 			}
@@ -409,7 +409,7 @@ func parseDateTimeText(s string) (float64, bool) {
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] == ' ' {
-			if d, ok := parseDateSerial(s[:i]); ok {
+			if d, ok := parseDateSerial(s[:i], sys); ok {
 				if t, ok := parseClock(strings.TrimSpace(s[i+1:])); ok {
 					return float64(d) + t, true
 				}
@@ -419,13 +419,13 @@ func parseDateTimeText(s string) (float64, bool) {
 	if strings.Contains(s, ":") {
 		return parseClock(s)
 	}
-	if d, ok := parseDateSerial(s); ok {
+	if d, ok := parseDateSerial(s, sys); ok {
 		return float64(d), true
 	}
 	return 0, false
 }
 
-func parseDateSerial(s string) (int, bool) {
+func parseDateSerial(s string, sys cell.DateSystem) (int, bool) {
 	s = strings.TrimSpace(s)
 	var parts []string
 	switch {
@@ -465,10 +465,10 @@ func parseDateSerial(s string) (int, bool) {
 	default:
 		return 0, false
 	}
-	if y == 1900 && m == 2 && d == 29 {
+	if sys == cell.Date1900 && y == 1900 && m == 2 && d == 29 {
 		return 60, true // phantom leap day can be parsed but not constructed
 	}
-	serial, ec := cell.DateToSerial(y, m, d)
+	serial, ec := cell.DateToSerialSys(sys, y, m, d)
 	if ec != cell.ErrNone {
 		return 0, false
 	}
@@ -534,4 +534,114 @@ func atoiOK(s string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// builtinReplace implements REPLACE(old_text, start_num, num_chars, new_text)
+// using UTF-16 code units, Excel's character unit.
+func builtinReplace(vm *VM, args []Value) cell.CellValue {
+	text, errv := vm.textOf(args[0])
+	if errv != nil {
+		return *errv
+	}
+	start, errv := vm.intArg(args[1])
+	if errv != nil {
+		return *errv
+	}
+	count, errv := vm.intArg(args[2])
+	if errv != nil {
+		return *errv
+	}
+	neu, errv := vm.textOf(args[3])
+	if errv != nil {
+		return *errv
+	}
+	if start < 1 || count < 0 {
+		return cell.NewError(cell.ErrValue)
+	}
+	u := unitsOf(text)
+	nu := unitsOf(neu)
+	from := start - 1
+	if from > len(u) {
+		from = len(u)
+	}
+	to := from + count
+	if to > len(u) {
+		to = len(u)
+	}
+	out := make([]uint16, 0, len(u)-(to-from)+len(nu))
+	out = append(out, u[:from]...)
+	out = append(out, nu...)
+	out = append(out, u[to:]...)
+	return vm.strResult(stringOfUnits(out))
+}
+
+// builtinNumberValue implements NUMBERVALUE(text, [decimal_separator],
+// [group_separator]). Spaces are ignored, group separators are dropped, only
+// one decimal separator is allowed, and each trailing percent sign divides by
+// 100.
+func builtinNumberValue(vm *VM, args []Value) cell.CellValue {
+	text, errv := vm.textOf(args[0])
+	if errv != nil {
+		return *errv
+	}
+	decimalSep := "."
+	groupSep := ","
+	if len(args) >= 2 {
+		if decimalSep, errv = vm.textOf(args[1]); errv != nil {
+			return *errv
+		}
+	}
+	if len(args) >= 3 {
+		if groupSep, errv = vm.textOf(args[2]); errv != nil {
+			return *errv
+		}
+	}
+	if utf16Len(decimalSep) != 1 || utf16Len(groupSep) != 1 || decimalSep == groupSep {
+		return cell.NewError(cell.ErrValue)
+	}
+
+	s := strings.TrimSpace(text)
+	percent := 0
+	for strings.HasSuffix(s, "%") {
+		percent++
+		s = strings.TrimSpace(s[:len(s)-1])
+	}
+	if s == "" {
+		return cell.NewError(cell.ErrValue)
+	}
+
+	var b strings.Builder
+	decimalSeen := false
+	hasDigit := false
+	for _, r := range s {
+		ch := string(r)
+		switch {
+		case r == ' ' || r == '\u00A0' || ch == groupSep:
+			// Ignored padding and grouping.
+		case ch == decimalSep:
+			if decimalSeen {
+				return cell.NewError(cell.ErrValue)
+			}
+			decimalSeen = true
+			b.WriteByte('.')
+		case r >= '0' && r <= '9':
+			hasDigit = true
+			b.WriteRune(r)
+		case (r == '+' || r == '-') && b.Len() == 0:
+			b.WriteRune(r)
+		default:
+			return cell.NewError(cell.ErrValue)
+		}
+	}
+	if !hasDigit {
+		return cell.NewError(cell.ErrValue)
+	}
+	f, err := strconv.ParseFloat(b.String(), 64)
+	if err != nil {
+		return cell.NewError(cell.ErrValue)
+	}
+	for i := 0; i < percent; i++ {
+		f /= 100
+	}
+	return cell.NewNumber(f)
 }

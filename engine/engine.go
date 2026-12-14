@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
 	"github.com/The-A-Suite/calc-go-engine/formula"
@@ -27,10 +28,16 @@ type Sheet struct {
 // Snapshot is an immutable, copy-on-write view of the workbook. Readers may use
 // it without locking while writes proceed against the live workbook.
 type Snapshot struct {
-	Tiles    map[storage.TileKey]*storage.Tile
-	Formulas map[cell.Coord]uint32
-	Sheets   []Sheet
-	In       *intern.Interner
+	Tiles        map[storage.TileKey]*storage.Tile
+	Formulas     map[cell.Coord]uint32
+	CellStyles   map[cell.Coord]uint32
+	SheetMeta    map[uint16]SheetMeta
+	Sheets       []Sheet
+	Names        []DefinedName
+	Date1904     bool
+	StylesXML    []byte
+	StyleFormats []string
+	In           *intern.Interner
 }
 
 // CellAt implements formula.CellSource.
@@ -53,15 +60,30 @@ func (s *Snapshot) FormulaText(c cell.Coord) (string, bool) {
 
 // Workbook is a mutable workbook state that publishes immutable snapshots.
 type Workbook struct {
-	mu          sync.Mutex
-	tiles       map[storage.TileKey]*storage.Tile
-	shared      map[storage.TileKey]bool // tiles referenced by the published snapshot
-	formulas    map[cell.Coord]uint32    // cell -> interned formula text
-	sheets      []Sheet
-	in          *intern.Interner
-	programs    map[uint32]*formula.Program // interned formula text -> compiled program
-	inputLocale format.InputLocale
-	snap        atomic.Pointer[Snapshot]
+	mu           sync.Mutex
+	tiles        map[storage.TileKey]*storage.Tile
+	shared       map[storage.TileKey]bool // tiles referenced by the published snapshot
+	formulas     map[cell.Coord]uint32    // cell -> interned formula text
+	cellStyles   map[cell.Coord]uint32    // cell -> style index (0 = default)
+	sheetMeta    map[uint16]SheetMeta     // per-sheet layout metadata
+	names        map[string]*nameEntry    // defined names, keyed by scope+name
+	stylesXML    []byte                   // imported xl/styles.xml, preserved verbatim
+	styleFormats []string                 // style index -> number-format code
+	sheets       []Sheet
+	in           *intern.Interner
+	programs     map[progKey]*formula.Program // (formula text, sheet) -> compiled program
+	inputLocale  format.InputLocale
+	date1904     bool
+	clock        func() time.Time
+	snap         atomic.Pointer[Snapshot]
+}
+
+// progKey scopes a compiled formula to the sheet whose context it was parsed
+// in, so relative references stay correct when the same text appears on
+// multiple sheets.
+type progKey struct {
+	id    uint32
+	sheet uint16
 }
 
 // New returns a workbook with a single "Sheet1".
@@ -81,9 +103,13 @@ func NewBlank() *Workbook {
 		tiles:       make(map[storage.TileKey]*storage.Tile),
 		shared:      make(map[storage.TileKey]bool),
 		formulas:    make(map[cell.Coord]uint32),
+		cellStyles:  make(map[cell.Coord]uint32),
+		sheetMeta:   make(map[uint16]SheetMeta),
+		names:       make(map[string]*nameEntry),
 		in:          intern.New(),
-		programs:    make(map[uint32]*formula.Program),
+		programs:    make(map[progKey]*formula.Program),
 		inputLocale: format.InputEN,
+		clock:       time.Now,
 	}
 	wb.publishLocked()
 	return wb
@@ -94,6 +120,39 @@ func (wb *Workbook) SetInputLocale(loc format.InputLocale) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
 	wb.inputLocale = loc
+}
+
+// SetClock injects a deterministic clock for TODAY and NOW.
+func (wb *Workbook) SetClock(clock func() time.Time) {
+	if clock == nil {
+		return
+	}
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	wb.clock = clock
+}
+
+// SetDate1904 selects the legacy 1904 date system for date functions and
+// formatting. Cell values are stored in the workbook's own serial epoch.
+func (wb *Workbook) SetDate1904(on bool) {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	wb.date1904 = on
+}
+
+// Date1904 reports whether the workbook uses the 1904 date system.
+func (wb *Workbook) Date1904() bool {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	return wb.date1904
+}
+
+// dateSystemLocked returns the workbook's date epoch.
+func (wb *Workbook) dateSystemLocked() cell.DateSystem {
+	if wb.date1904 {
+		return cell.Date1904
+	}
+	return cell.Date1900
 }
 
 // Intern returns the stable string ID for s.
@@ -161,7 +220,7 @@ func (wb *Workbook) SetFormula(c cell.Coord, text string) error {
 	if err := wb.checkSheet(c); err != nil {
 		return err
 	}
-	node, err := formula.Parse(text, c.Sheet())
+	node, err := formula.ParseWithSheets(text, c.Sheet(), wb.sheetResolverLocked())
 	if err != nil {
 		return err
 	}
@@ -170,7 +229,7 @@ func (wb *Workbook) SetFormula(c cell.Coord, text string) error {
 		return err
 	}
 	id := wb.in.Intern(text)
-	wb.programs[id] = prog
+	wb.programs[progKey{id: id, sheet: c.Sheet()}] = prog
 	wb.formulas[c] = id
 	wb.tileForWrite(c).Set(c.Row(), c.Col(), cell.NewEmpty())
 	return nil
@@ -216,11 +275,25 @@ func (wb *Workbook) publishLocked() *Snapshot {
 	for k, v := range wb.formulas {
 		formulas[k] = v
 	}
+	cellStyles := make(map[cell.Coord]uint32, len(wb.cellStyles))
+	for k, v := range wb.cellStyles {
+		cellStyles[k] = v
+	}
+	sheetMeta := make(map[uint16]SheetMeta, len(wb.sheetMeta))
+	for k, v := range wb.sheetMeta {
+		sheetMeta[k] = v.clone()
+	}
 	s := &Snapshot{
-		Tiles:    tiles,
-		Formulas: formulas,
-		Sheets:   append([]Sheet(nil), wb.sheets...),
-		In:       wb.in,
+		Tiles:        tiles,
+		Formulas:     formulas,
+		CellStyles:   cellStyles,
+		SheetMeta:    sheetMeta,
+		Sheets:       append([]Sheet(nil), wb.sheets...),
+		Names:        wb.namesListLocked(),
+		Date1904:     wb.date1904,
+		StylesXML:    wb.stylesXML,
+		StyleFormats: append([]string(nil), wb.styleFormats...),
+		In:           wb.in,
 	}
 	wb.snap.Store(s)
 	return s
@@ -231,6 +304,16 @@ func (wb *Workbook) checkSheet(c cell.Coord) error {
 		return fmt.Errorf("engine: sheet %d does not exist", c.Sheet())
 	}
 	return nil
+}
+
+// sheetIDLocked resolves a sheet name case-insensitively. INDIRECT uses it.
+func (wb *Workbook) sheetIDLocked(name string) (uint16, bool) {
+	for _, s := range wb.sheets {
+		if strings.EqualFold(s.Name, name) {
+			return s.ID, true
+		}
+	}
+	return 0, false
 }
 
 func (wb *Workbook) cellLocked(c cell.Coord) cell.CellValue {

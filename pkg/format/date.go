@@ -10,6 +10,16 @@ import (
 	"github.com/The-A-Suite/calc-go-engine/internal/xdate"
 )
 
+// DateSystem selects the date epoch used to interpret a serial.
+type DateSystem uint8
+
+const (
+	// Date1900 is Excel's default 1900-system epoch.
+	Date1900 DateSystem = iota
+	// Date1904 starts at serial 0 = 1904-01-01.
+	Date1904
+)
+
 // Date renders a 1900-system serial with an Excel date/time format pattern.
 // Supported tokens: yyyy/yy, m/mm/mmm/mmmm/mmmmm, d/dd/ddd/dddd, h/hh, m/mm
 // (minutes when adjacent to an hour or second token), s/ss, fractional seconds
@@ -17,11 +27,16 @@ import (
 // and colors are handled like Number. Negative or out-of-range serials render
 // as "#####", matching Excel's cell display.
 func Date(serial float64, pattern string) (string, error) {
-	return DateLocale(serial, pattern, English)
+	return DateLocaleSystem(serial, pattern, English, Date1900)
 }
 
 // DateLocale is Date with localized month/weekday/AM-PM names.
 func DateLocale(serial float64, pattern string, loc Locale) (string, error) {
+	return DateLocaleSystem(serial, pattern, loc, Date1900)
+}
+
+// DateLocaleSystem is DateLocale with an explicit date epoch.
+func DateLocaleSystem(serial float64, pattern string, loc Locale, sys DateSystem) (string, error) {
 	if strings.EqualFold(pattern, "General") {
 		return General(serial), nil
 	}
@@ -44,7 +59,7 @@ func DateLocale(serial float64, pattern string, loc Locale) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return renderDate(toks, serial, loc.withDefaults())
+	return renderDate(toks, serial, loc.withDefaults(), sys)
 }
 
 type dtKind uint8
@@ -292,7 +307,7 @@ type dateParts struct {
 	elapsedS  int64
 }
 
-func renderDate(toks []dtToken, serial float64, loc Locale) (string, error) {
+func renderDate(toks []dtToken, serial float64, loc Locale, sys DateSystem) (string, error) {
 	hasTime := false
 	hasSecond, hasMinute, hasHour, hasAMPM := false, false, false, false
 	fracWidth := 0
@@ -360,12 +375,16 @@ func renderDate(toks []dtToken, serial float64, loc Locale) (string, error) {
 		p.elapsedS = dayIdx*86400 + secOfDay
 	}
 
-	y, m, d, ec := xdate.SerialToDate(float64(dayIdx))
+	xsys := xdate.Sys1900
+	if sys == Date1904 {
+		xsys = xdate.Sys1904
+	}
+	y, m, d, ec := xdate.SerialToDateSys(xsys, float64(dayIdx))
 	if ec != xdate.ErrNone {
 		return "#####", nil
 	}
 	p.y, p.m, p.d = y, m, d
-	p.weekday = weekdayIndex(dayIdx)
+	p.weekday = weekdayIndexFor(sys, dayIdx)
 
 	var b strings.Builder
 	for _, t := range toks {
@@ -461,9 +480,13 @@ func renderDate(toks []dtToken, serial float64, loc Locale) (string, error) {
 	return b.String(), nil
 }
 
-// weekdayIndex maps a 1900-system day number to Excel's weekday, where serial 1
-// (1900-01-01) is Sunday and the phantom day 60 is Wednesday.
-func weekdayIndex(day int64) int {
+// weekdayIndexFor maps a day number in sys to Excel's weekday, where serial 1
+// (1900-01-01) is Sunday and the phantom day 60 is Wednesday. In the 1904
+// system serial 0 (1904-01-01) is Friday, matching the 1462-day offset.
+func weekdayIndexFor(sys DateSystem, day int64) int {
+	if sys == Date1904 {
+		day += xdate.Offset1904
+	}
 	wd := (day - 1) % 7
 	if wd < 0 {
 		wd += 7

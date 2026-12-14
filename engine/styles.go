@@ -1,0 +1,80 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/The-A-Suite/calc-go-engine/cell"
+)
+
+// SetStyles installs an imported xl/styles.xml document plus the number-format
+// code for each cell style index. Importers call this; the document is written
+// back verbatim so fonts, fills, borders, and number formats survive a
+// round-trip without being modeled.
+func (wb *Workbook) SetStyles(xml []byte, formats []string) {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	wb.stylesXML = append([]byte(nil), xml...)
+	wb.styleFormats = append([]string(nil), formats...)
+}
+
+// SetCellStyle stores a cell's style index (0 clears it back to the default).
+func (wb *Workbook) SetCellStyle(c cell.Coord, style uint32) error {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if err := wb.checkSheet(c); err != nil {
+		return err
+	}
+	if err := wb.checkStyle(style); err != nil {
+		return err
+	}
+	if style == 0 {
+		delete(wb.cellStyles, c)
+		return nil
+	}
+	wb.cellStyles[c] = style
+	return nil
+}
+
+// CellStyle returns a cell's style index (0 when unset).
+func (wb *Workbook) CellStyle(c cell.Coord) uint32 {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	return wb.cellStyles[c]
+}
+
+// NumberFormat returns the number-format code for a style index. Style 0 is
+// "General"; unknown indices return "".
+func (wb *Workbook) NumberFormat(style uint32) string {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	return formatForStyle(wb.styleFormats, style)
+}
+
+// CellStyle returns a cell's style index from the snapshot.
+func (s *Snapshot) CellStyle(c cell.Coord) uint32 {
+	return s.CellStyles[c]
+}
+
+// NumberFormat returns the number-format code for a style index.
+func (s *Snapshot) NumberFormat(style uint32) string {
+	return formatForStyle(s.StyleFormats, style)
+}
+
+func formatForStyle(formats []string, style uint32) string {
+	if style == 0 {
+		return "General"
+	}
+	if int(style) < len(formats) && formats[style] != "" {
+		return formats[style]
+	}
+	return ""
+}
+
+// checkStyle reports an error when a caller references a style the workbook
+// does not know.
+func (wb *Workbook) checkStyle(style uint32) error {
+	if style != 0 && int(style) >= len(wb.styleFormats) {
+		return fmt.Errorf("engine: style %d does not exist", style)
+	}
+	return nil
+}

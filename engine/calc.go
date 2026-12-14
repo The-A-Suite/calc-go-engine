@@ -25,6 +25,9 @@ type liveSource struct{ wb *Workbook }
 
 func (s liveSource) CellAt(c cell.Coord) cell.CellValue { return s.wb.cellLocked(c) }
 
+// SheetID resolves a sheet name for INDIRECT's sheet-qualified text.
+func (s liveSource) SheetID(name string) (uint16, bool) { return s.wb.sheetIDLocked(name) }
+
 // Calculate recalculates every formula cell, single-threaded, in dependency
 // order. Cyclic strongly-connected components are set to 0 (Excel's
 // non-iterative mode). It returns the set of changed cells and publishes a
@@ -43,11 +46,11 @@ func (wb *Workbook) Calculate() (Patch, error) {
 	// Build the precedence adjacency: adj[v] = formula cells v depends on.
 	adj := make(map[cell.Coord][]cell.Coord, len(nodes))
 	for _, c := range nodes {
-		prog := wb.programs[wb.formulas[c]]
+		prog := wb.programs[progKey{id: wb.formulas[c], sheet: c.Sheet()}]
 		if prog == nil {
 			return patch, fmt.Errorf("engine: missing compiled program for formula cell")
 		}
-		adj[c] = wb.precedentsLocked(prog)
+		adj[c] = wb.precedentsLocked(c, prog)
 	}
 
 	// Tarjan emits SCCs in reverse-topological order of the dependency graph,
@@ -55,6 +58,9 @@ func (wb *Workbook) Calculate() (Patch, error) {
 	comps := stronglyConnected(nodes, adj)
 	vm := formula.NewVM(wb.in, liveSource{wb})
 	vm.SetInputLocale(wb.inputLocale)
+	vm.SetDateSystem(wb.dateSystemLocked())
+	vm.SetNames(nameSource{wb})
+	vm.SetClock(wb.clock)
 
 	for _, comp := range comps {
 		cyclic := len(comp) > 1
@@ -73,7 +79,8 @@ func (wb *Workbook) Calculate() (Patch, error) {
 			continue
 		}
 		c := comp[0]
-		v, err := vm.Run(wb.programs[wb.formulas[c]])
+		vm.SetCurrentCell(c)
+		v, err := vm.Run(wb.programs[progKey{id: wb.formulas[c], sheet: c.Sheet()}])
 		if err != nil {
 			return patch, err
 		}
@@ -87,9 +94,24 @@ func (wb *Workbook) Calculate() (Patch, error) {
 	return patch, nil
 }
 
-// precedentsLocked returns the formula cells that prog depends on.
-func (wb *Workbook) precedentsLocked(prog *formula.Program) []cell.Coord {
+// precedentsLocked returns the formula cells that a cell's program depends on,
+// expanding defined names recursively.
+func (wb *Workbook) precedentsLocked(c cell.Coord, prog *formula.Program) []cell.Coord {
 	set := make(map[cell.Coord]struct{})
+	visited := make(map[string]bool)
+	wb.collectPrecedents(c.Sheet(), prog, set, visited)
+
+	out := make([]cell.Coord, 0, len(set))
+	for c := range set {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// collectPrecedents adds direct and named precedents to set. sheet is the
+// context used to resolve unqualified names inside prog.
+func (wb *Workbook) collectPrecedents(sheet uint16, prog *formula.Program, set map[cell.Coord]struct{}, visited map[string]bool) {
 	for _, ref := range prog.Refs {
 		if _, ok := wb.formulas[ref]; ok {
 			set[ref] = struct{}{}
@@ -107,13 +129,18 @@ func (wb *Workbook) precedentsLocked(prog *formula.Program) []cell.Coord {
 			}
 		}
 	}
-
-	out := make([]cell.Coord, 0, len(set))
-	for c := range set {
-		out = append(out, c)
+	for _, nr := range prog.Names {
+		target := sheet
+		if nr.Sheet >= 0 {
+			target = uint16(nr.Sheet)
+		}
+		_, entry, ok := wb.resolveNameLocked(target, nr.Name)
+		if !ok || visited[entry.key] {
+			continue
+		}
+		visited[entry.key] = true
+		wb.collectPrecedents(entry.contextSheet, entry.prog, set, visited)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
 }
 
 // assignLocked stores a computed value, normalizing top-level TypeOmitted and

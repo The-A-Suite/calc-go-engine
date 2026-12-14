@@ -7,14 +7,19 @@ import (
 	"github.com/The-A-Suite/calc-go-engine/cell"
 )
 
-// Builtin is a native function implementation. Exactly one of Fn (eager) or
-// LazyFn (thunk-based) is set.
+// Builtin is a native function implementation. Exactly one of Fn (eager),
+// RefFn (returns a reference) or LazyFn (thunk-based) is set.
 type Builtin struct {
 	Name    string
 	MinArgs int
 	MaxArgs int // -1 = variadic
 	Lazy    bool
+	// RefArg0 keeps a bare cell reference in argument 0 as a reference rather
+	// than collapsing it to its value, so functions such as ROW can inspect
+	// the coordinates.
+	RefArg0 bool
 	Fn      func(*VM, []Value) cell.CellValue
+	RefFn   func(*VM, []Value) Value
 	LazyFn  func(*VM, []ArgThunk) (cell.CellValue, error)
 }
 
@@ -38,6 +43,9 @@ func init() {
 	register("MAX", 1, -1, builtinMax)
 	register("MIN", 1, -1, builtinMin)
 	register("SUM", 1, -1, builtinSum)
+	register("PRODUCT", 0, -1, builtinProduct)
+	register("SUMPRODUCT", 1, -1, builtinSumProduct)
+	register("SUBTOTAL", 2, -1, builtinSubtotal)
 
 	// Statistics.
 	register("MEDIAN", 1, -1, builtinMedian)
@@ -70,13 +78,16 @@ func init() {
 	register("LOWER", 1, 1, builtinLower)
 	register("CONCAT", 1, -1, builtinConcat)
 	register("CONCATENATE", 1, -1, builtinConcat)
+	register("REPLACE", 4, 4, builtinReplace)
 	register("TEXT", 2, 2, builtinText)
 	register("TEXTJOIN", 3, -1, builtinTextJoin)
 	register("VALUE", 1, 1, builtinValue)
+	register("NUMBERVALUE", 1, 3, builtinNumberValue)
 
 	// Logical / information.
 	register("AND", 1, -1, builtinAnd)
 	register("OR", 1, -1, builtinOr)
+	register("XOR", 1, -1, builtinXor)
 	register("NOT", 1, 1, builtinNot)
 	register("TRUE", 0, 0, builtinTrue)
 	register("FALSE", 0, 0, builtinFalse)
@@ -87,6 +98,12 @@ func init() {
 	register("ISERROR", 1, 1, builtinIsError)
 	register("ISERR", 1, 1, builtinIsErr)
 	register("ISNA", 1, 1, builtinIsNA)
+	register("ISEVEN", 1, 1, builtinIsEven)
+	register("ISODD", 1, 1, builtinIsOdd)
+	register("N", 1, 1, builtinN)
+	register("NA", 0, 0, builtinNA)
+	register("TYPE", 1, 1, builtinType)
+	register("ERROR.TYPE", 1, 1, builtinErrorType)
 
 	// Math.
 	register("ROUND", 2, 2, builtinRound)
@@ -107,17 +124,56 @@ func init() {
 	register("FLOOR", 2, 2, builtinFloor)
 	register("FLOOR.MATH", 1, 3, builtinFloorMath)
 	register("MROUND", 2, 2, builtinMRound)
+	register("PI", 0, 0, builtinPi)
+	register("GCD", 1, -1, builtinGcd)
+	register("LCM", 1, -1, builtinLcm)
+	register("FACT", 1, 1, builtinFact)
 
 	// Date & time.
 	register("DATE", 3, 3, builtinDate)
 	register("YEAR", 1, 1, builtinYear)
 	register("MONTH", 1, 1, builtinMonth)
 	register("DAY", 1, 1, builtinDay)
+	register("WEEKDAY", 1, 2, builtinWeekday)
+	register("EDATE", 2, 2, builtinEdate)
+	register("EOMONTH", 2, 2, builtinEomonth)
+	register("DAYS", 2, 2, builtinDays)
+	register("NETWORKDAYS", 2, 3, builtinNetworkDays)
+	register("WORKDAY", 2, 3, builtinWorkday)
+	register("TIME", 3, 3, builtinTime)
+	register("HOUR", 1, 1, builtinHour)
+	register("MINUTE", 1, 1, builtinMinute)
+	register("SECOND", 1, 1, builtinSecond)
+	register("TODAY", 0, 0, builtinToday)
+	register("NOW", 0, 0, builtinNow)
+	register("DATEDIF", 3, 3, builtinDatedif)
 
 	// Lookup.
 	register("MATCH", 2, 3, builtinMatch)
 	register("VLOOKUP", 3, 4, builtinVLookup)
+	register("HLOOKUP", 3, 4, builtinHLookup)
+	register("XLOOKUP", 3, 6, builtinXLookup)
 	register("INDEX", 2, 3, builtinIndex)
+
+	// Reference.
+	register("ROWS", 1, 1, builtinRows)
+	register("COLUMNS", 1, 1, builtinColumns)
+	registerRef("ROW", 0, 1, builtinRow)
+	registerRef("COLUMN", 0, 1, builtinColumn)
+	registerRefFn("OFFSET", 3, 5, true, builtinOffset)
+	registerRefFn("INDIRECT", 1, 2, false, builtinIndirect)
+	register("ADDRESS", 2, 5, builtinAddress)
+
+	// Financial.
+	register("PMT", 3, 5, builtinPmt)
+	register("FV", 3, 5, builtinFv)
+	register("PV", 3, 5, builtinPv)
+	register("NPER", 3, 5, builtinNper)
+	register("RATE", 3, 6, builtinRate)
+	register("NPV", 2, -1, builtinNpv)
+	register("IRR", 1, 2, builtinIrr)
+	register("IPMT", 4, 6, builtinIpmt)
+	register("PPMT", 4, 6, builtinPpmt)
 
 	// Lazy (thunk-based).
 	registerLazy("IF", 2, 3, builtinIF)
@@ -142,6 +198,20 @@ func registerLazy(name string, min, max int, fn func(*VM, []ArgThunk) (cell.Cell
 	}
 	funcIndex[name] = uint16(len(funcTable))
 	funcTable = append(funcTable, Builtin{Name: name, MinArgs: min, MaxArgs: max, Lazy: true, LazyFn: fn})
+}
+
+// registerRef registers a function whose first argument must stay a reference.
+func registerRef(name string, min, max int, fn func(*VM, []Value) cell.CellValue) {
+	register(name, min, max, fn)
+	funcTable[len(funcTable)-1].RefArg0 = true
+}
+
+// registerRefFn registers a function that returns a reference (OFFSET,
+// INDIRECT). arg0Ref keeps argument 0 as a reference instead of a value.
+func registerRefFn(name string, min, max int, arg0Ref bool, fn func(*VM, []Value) Value) {
+	register(name, min, max, nil)
+	funcTable[len(funcTable)-1].RefArg0 = arg0Ref
+	funcTable[len(funcTable)-1].RefFn = fn
 }
 
 // LookupBuiltin resolves a function name (case-insensitive) to its registry id.

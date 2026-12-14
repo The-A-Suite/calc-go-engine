@@ -17,19 +17,42 @@ const (
 // MaxSerial is 9999-12-31 in the 1900 system.
 const MaxSerial = 2958465
 
+// System selects the workbook date system.
+type System uint8
+
+const (
+	// Sys1900 is Excel's default 1900 date system (with the phantom leap day).
+	Sys1900 System = iota
+	// Sys1904 starts at serial 0 = 1904-01-01 and has no phantom leap day.
+	Sys1904
+)
+
+// Offset1904 is the serial difference between the two systems.
+const Offset1904 = 1462
+
+// MaxSerial1904 is 9999-12-31 in the 1904 system.
+const MaxSerial1904 = MaxSerial - Offset1904
+
 var (
 	// serialBaseEarly anchors serials 0..59 (1900-01-00 .. 1900-02-28).
 	serialBaseEarly = daysFromCivil(1899, 12, 31)
 	// serialBaseLate anchors serials 61+ after the phantom leap day.
 	serialBaseLate = daysFromCivil(1899, 12, 30)
+	// serialBase1904 is serial 0 in the 1904 system.
+	serialBase1904 = daysFromCivil(1904, 1, 1)
 )
 
 // DateToSerial converts a DATE(y, m, d) triple to a 1900-system serial.
-// Arguments may overflow (month 13 or day 32 roll forward) and years 0..1899
-// are interpreted as 1900..3799, matching Excel. Results before 1900-01-01 or
-// on the phantom 1900-02-29 yield ErrValue; results after 9999-12-31 yield
-// ErrNum.
 func DateToSerial(year, month, day int) (int, ErrorCode) {
+	return DateToSerialSys(Sys1900, year, month, day)
+}
+
+// DateToSerialSys converts a DATE(y, m, d) triple in the given date system.
+// Arguments may overflow (month 13 or day 32 roll forward) and years 0..1899
+// are interpreted as 1900..3799, matching Excel. Results before the system's
+// epoch or on the phantom 1900-02-29 yield ErrValue; results after
+// 9999-12-31 yield ErrNum.
+func DateToSerialSys(sys System, year, month, day int) (int, ErrorCode) {
 	if year < 0 || year > 9999 {
 		return 0, ErrNum
 	}
@@ -38,6 +61,21 @@ func DateToSerial(year, month, day int) (int, ErrorCode) {
 	}
 	y := year + floorDiv(month-1, 12)
 	m := floorMod(month-1, 12) + 1
+
+	if sys == Sys1904 {
+		if y < 1904 {
+			return 0, ErrValue
+		}
+		serial := daysFromCivil(y, m, 1) - serialBase1904 + day - 1
+		if serial < 0 {
+			return 0, ErrValue
+		}
+		if serial > MaxSerial1904 {
+			return 0, ErrNum
+		}
+		return serial, ErrNone
+	}
+
 	if y < 1900 {
 		return 0, ErrValue
 	}
@@ -60,13 +98,26 @@ func DateToSerial(year, month, day int) (int, ErrorCode) {
 }
 
 // SerialToDate extracts the calendar date part of a 1900-system serial.
-// Serial 60 maps to the phantom 1900-02-29 and serial 0 to 1900-01-00.
-// Negative or out-of-range serials yield ErrNum.
 func SerialToDate(serial float64) (year, month, day int, code ErrorCode) {
+	return SerialToDateSys(Sys1900, serial)
+}
+
+// SerialToDateSys extracts the calendar date part of a serial in the given
+// system. Serial 60 maps to the phantom 1900-02-29 and serial 0 to
+// 1900-01-00 in the 1900 system. Negative or out-of-range serials yield
+// ErrNum.
+func SerialToDateSys(sys System, serial float64) (year, month, day int, code ErrorCode) {
 	if math.IsNaN(serial) || math.IsInf(serial, 0) {
 		return 0, 0, 0, ErrNum
 	}
 	n := math.Floor(serial)
+	if sys == Sys1904 {
+		if n < 0 || n > MaxSerial1904 {
+			return 0, 0, 0, ErrNum
+		}
+		year, month, day = civilFromDays(serialBase1904 + int(n))
+		return year, month, day, ErrNone
+	}
 	if n < 0 || n > MaxSerial {
 		return 0, 0, 0, ErrNum
 	}
@@ -81,6 +132,14 @@ func SerialToDate(serial float64) (year, month, day int, code ErrorCode) {
 		year, month, day = civilFromDays(serialBaseLate + i)
 	}
 	return year, month, day, ErrNone
+}
+
+// MaxSerialFor returns the largest valid serial in sys.
+func MaxSerialFor(sys System) int {
+	if sys == Sys1904 {
+		return MaxSerial1904
+	}
+	return MaxSerial
 }
 
 func floorDiv(a, b int) int {

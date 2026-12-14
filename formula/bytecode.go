@@ -26,6 +26,8 @@ const (
 	OpJump     // A = absolute target instruction index
 	OpCall     // A = function id, B = arg count
 	OpCallLazy // A = function id, B = thunk table offset, C = arg count
+	OpCallRef  // A = function id, B = arg count (result may be a reference)
+	OpLoadName // A = name index (resolve a defined name)
 	OpHalt
 )
 
@@ -61,6 +63,13 @@ type Const struct {
 	Str  string
 }
 
+// NameRef is a compiled defined-name operand. Sheet is -1 for an unqualified
+// name, otherwise the explicit sheet index.
+type NameRef struct {
+	Name  string
+	Sheet int
+}
+
 // Program is compiled bytecode plus its constant/ref/range pools.
 type Program struct {
 	Code   []Instruction
@@ -68,4 +77,5 @@ type Program struct {
 	Refs   []cell.Coord
 	Ranges []RangeRect
 	Thunks []ArgThunk
+	Names  []NameRef
 }

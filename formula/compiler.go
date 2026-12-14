@@ -61,6 +61,9 @@ func (c *compiler) compile(n Node) error {
 			R2: r2, C2: col2,
 		})
 		c.emit(OpLoadRange, uint32(len(c.prog.Ranges)-1), 0)
+	case *NameNode:
+		c.prog.Names = append(c.prog.Names, NameRef{Name: v.Name, Sheet: v.Sheet})
+		c.emit(OpLoadName, uint32(len(c.prog.Names)-1), 0)
 	case *UnaryNode:
 		if err := c.compile(v.X); err != nil {
 			return err
@@ -97,16 +100,42 @@ func (c *compiler) compile(n Node) error {
 		if fn.Lazy {
 			return c.compileLazyCall(uint16(id), v.Args)
 		}
-		for _, arg := range v.Args {
+		for i, arg := range v.Args {
+			if i == 0 && fn.RefArg0 {
+				if err := c.compileRefArg(arg); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := c.compile(arg); err != nil {
 				return err
 			}
 		}
-		c.emit(OpCall, uint32(id), uint32(len(v.Args)))
+		if fn.RefFn != nil {
+			c.emit(OpCallRef, uint32(id), uint32(len(v.Args)))
+		} else {
+			c.emit(OpCall, uint32(id), uint32(len(v.Args)))
+		}
 	default:
 		return fmt.Errorf("formula: unsupported AST node %T", n)
 	}
 	return nil
+}
+
+// compileRefArg compiles a function's reference argument. A bare cell
+// reference stays a reference (as a 1x1 range) so the built-in can inspect its
+// coordinates; every other node compiles to a value as usual.
+func (c *compiler) compileRefArg(n Node) error {
+	if ref, ok := n.(*RefNode); ok {
+		c.prog.Ranges = append(c.prog.Ranges, RangeRect{
+			Sheet: ref.Coord.Sheet(),
+			R1:    ref.Coord.Row(), C1: ref.Coord.Col(),
+			R2: ref.Coord.Row(), C2: ref.Coord.Col(),
+		})
+		c.emit(OpLoadRange, uint32(len(c.prog.Ranges)-1), 0)
+		return nil
+	}
+	return c.compile(n)
 }
 
 // compileLazyCall emits a jump over the argument thunk code, compiles each

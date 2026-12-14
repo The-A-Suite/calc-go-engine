@@ -15,7 +15,7 @@ func builtinDate(vm *VM, args []Value) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	serial, ec := cell.DateToSerial(y, m, d)
+	serial, ec := vm.dateToSerial(y, m, d)
 	if ec != cell.ErrNone {
 		return cell.NewError(ec)
 	}
@@ -31,7 +31,7 @@ func datePart(vm *VM, v Value, part int) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	y, m, d, ec := cell.SerialToDate(f)
+	y, m, d, ec := vm.serialToDate(f)
 	if ec != cell.ErrNone {
 		return cell.NewError(ec)
 	}

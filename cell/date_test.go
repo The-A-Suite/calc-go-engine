@@ -95,3 +95,66 @@ func TestDateSerialRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestDate1904System(t *testing.T) {
+	cases := []struct {
+		y, m, d int
+		want    int
+		code    ErrorCode
+	}{
+		{1904, 1, 1, 0, ErrNone},
+		{1904, 1, 2, 1, ErrNone},
+		{1904, 3, 1, 60, ErrNone}, // 1904 really is a leap year
+		{2024, 1, 1, 43830, ErrNone},
+		{9999, 12, 31, MaxSerialFor(Date1904), ErrNone},
+		{1904, 1, 0, 0, ErrValue}, // before the 1904 epoch
+		{1903, 12, 31, 0, ErrValue},
+		{1900, 1, 1, 0, ErrValue},
+		{9999, 12, 32, 0, ErrNum},
+	}
+	for _, c := range cases {
+		got, code := DateToSerialSys(Date1904, c.y, c.m, c.d)
+		if got != c.want || code != c.code {
+			t.Errorf("DateToSerialSys(1904,%d,%d,%d) = (%d,%v), want (%d,%v)",
+				c.y, c.m, c.d, got, code, c.want, c.code)
+		}
+	}
+
+	dates := []struct {
+		serial  float64
+		y, m, d int
+	}{
+		{0, 1904, 1, 1},
+		{59, 1904, 2, 29},
+		{60, 1904, 3, 1},
+		{43830, 2024, 1, 1},
+	}
+	for _, c := range dates {
+		y, m, d, code := SerialToDateSys(Date1904, c.serial)
+		if code != ErrNone || y != c.y || m != c.m || d != c.d {
+			t.Errorf("SerialToDateSys(1904,%v) = %d-%d-%d (%v), want %d-%d-%d",
+				c.serial, y, m, d, code, c.y, c.m, c.d)
+		}
+	}
+	if _, _, _, code := SerialToDateSys(Date1904, -1); code != ErrNum {
+		t.Errorf("SerialToDateSys(1904,-1) = %v, want #NUM!", code)
+	}
+	if got := mustSerial1904(t, 2024, 1, 1); got != 43830 {
+		t.Errorf("1904 serial for 2024-01-01 = %d, want 43830", got)
+	}
+	if got := mustSerial(t, 2024, 1, 1); got != 45292 {
+		t.Errorf("1900 serial for 2024-01-01 = %d, want 45292", got)
+	}
+	if delta := mustSerial(t, 2024, 1, 1) - mustSerial1904(t, 2024, 1, 1); delta != Serial1904Offset {
+		t.Errorf("serial offset = %d, want %d", delta, Serial1904Offset)
+	}
+}
+
+func mustSerial1904(t *testing.T, y, m, d int) int {
+	t.Helper()
+	s, code := DateToSerialSys(Date1904, y, m, d)
+	if code != ErrNone {
+		t.Fatalf("DateToSerialSys(1904,%d,%d,%d) = %v", y, m, d, code)
+	}
+	return s
+}

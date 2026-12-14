@@ -89,12 +89,16 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 		return err
 	}
 
+	stylesDoc := stylesXML
+	if len(snap.StylesXML) > 0 {
+		stylesDoc = string(snap.StylesXML)
+	}
 	parts := []struct{ name, content string }{
 		{"[Content_Types].xml", contentTypesXML(len(snap.Sheets))},
 		{"_rels/.rels", rootRelsXML()},
-		{"xl/workbook.xml", workbookXML(snap.Sheets)},
+		{"xl/workbook.xml", workbookXML(snap)},
 		{"xl/_rels/workbook.xml.rels", workbookRelsXML(len(snap.Sheets))},
-		{"xl/styles.xml", stylesXML},
+		{"xl/styles.xml", stylesDoc},
 	}
 	for _, p := range parts {
 		if err := add(p.name, p.content); err != nil {
@@ -113,7 +117,7 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 			cells = append(cells, perSheet[i][c])
 		}
 		name := fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)
-		if err := add(name, worksheetXML(snap, cells)); err != nil {
+		if err := add(name, worksheetXML(snap, uint16(i), cells)); err != nil {
 			return nil, err
 		}
 	}
@@ -124,10 +128,47 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func worksheetXML(snap *engine.Snapshot, cells []outCell) string {
+func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell) string {
+	meta := snap.SheetMeta[sheetID]
 	var b strings.Builder
 	b.WriteString(xmlHeader)
-	b.WriteString(`<worksheet xmlns="` + nsSpreadsheetML + `"><sheetData>`)
+	b.WriteString(`<worksheet xmlns="` + nsSpreadsheetML + `">`)
+
+	if meta.FreezeRows > 0 || meta.FreezeCols > 0 {
+		topLeft := cell.ColumnName(meta.FreezeCols) + strconv.FormatUint(uint64(meta.FreezeRows)+1, 10)
+		active := "bottomRight"
+		switch {
+		case meta.FreezeRows == 0:
+			active = "topRight"
+		case meta.FreezeCols == 0:
+			active = "bottomLeft"
+		}
+		b.WriteString(`<sheetViews><sheetView workbookViewId="0"><pane`)
+		if meta.FreezeCols > 0 {
+			fmt.Fprintf(&b, ` xSplit="%d"`, meta.FreezeCols)
+		}
+		if meta.FreezeRows > 0 {
+			fmt.Fprintf(&b, ` ySplit="%d"`, meta.FreezeRows)
+		}
+		fmt.Fprintf(&b, ` topLeftCell="%s" activePane="%s" state="frozen"/>`, topLeft, active)
+		b.WriteString(`</sheetView></sheetViews>`)
+	}
+
+	if len(meta.ColWidths) > 0 {
+		cols := make([]uint32, 0, len(meta.ColWidths))
+		for c := range meta.ColWidths {
+			cols = append(cols, c)
+		}
+		sort.Slice(cols, func(i, j int) bool { return cols[i] < cols[j] })
+		b.WriteString(`<cols>`)
+		for _, c := range cols {
+			fmt.Fprintf(&b, `<col min="%d" max="%d" width="%s" customWidth="1"/>`,
+				c+1, c+1, formatNumber(meta.ColWidths[c]))
+		}
+		b.WriteString(`</cols>`)
+	}
+
+	b.WriteString(`<sheetData>`)
 
 	var curRow uint32
 	rowOpen := false
@@ -137,7 +178,11 @@ func worksheetXML(snap *engine.Snapshot, cells []outCell) string {
 			if rowOpen {
 				b.WriteString(`</row>`)
 			}
-			fmt.Fprintf(&b, `<row r="%d">`, r+1)
+			if h, ok := meta.RowHeights[r]; ok {
+				fmt.Fprintf(&b, `<row r="%d" ht="%s" customHeight="1">`, r+1, formatNumber(h))
+			} else {
+				fmt.Fprintf(&b, `<row r="%d">`, r+1)
+			}
 			curRow = r
 			rowOpen = true
 		}
@@ -146,8 +191,23 @@ func worksheetXML(snap *engine.Snapshot, cells []outCell) string {
 	if rowOpen {
 		b.WriteString(`</row>`)
 	}
-	b.WriteString(`</sheetData></worksheet>`)
+	b.WriteString(`</sheetData>`)
+
+	if len(meta.Merges) > 0 {
+		fmt.Fprintf(&b, `<mergeCells count="%d">`, len(meta.Merges))
+		for _, m := range meta.Merges {
+			fmt.Fprintf(&b, `<mergeCell ref="%s"/>`, mergeRef(m))
+		}
+		b.WriteString(`</mergeCells>`)
+	}
+	b.WriteString(`</worksheet>`)
 	return b.String()
+}
+
+func mergeRef(m engine.MergeRange) string {
+	first := cell.ColumnName(m.C1) + strconv.FormatUint(uint64(m.R1)+1, 10)
+	last := cell.ColumnName(m.C2) + strconv.FormatUint(uint64(m.R2)+1, 10)
+	return first + ":" + last
 }
 
 func cellXML(snap *engine.Snapshot, oc outCell) string {
@@ -187,7 +247,11 @@ func cellXML(snap *engine.Snapshot, oc outCell) string {
 			return ""
 		}
 	}
-	return `<c r="` + ref + `"` + attr + `>` + inner + `</c>`
+	styleAttr := ""
+	if s := snap.CellStyles[oc.coord]; s != 0 {
+		styleAttr = fmt.Sprintf(` s="%d"`, s)
+	}
+	return `<c r="` + ref + `"` + styleAttr + attr + `>` + inner + `</c>`
 }
 
 func formatNumber(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
@@ -221,15 +285,30 @@ func rootRelsXML() string {
 		`</Relationships>`
 }
 
-func workbookXML(sheets []engine.Sheet) string {
+func workbookXML(snap *engine.Snapshot) string {
 	var b strings.Builder
 	b.WriteString(xmlHeader)
 	b.WriteString(`<workbook xmlns="` + nsSpreadsheetML + `" xmlns:r="` + nsRelationships + `">`)
+	if snap.Date1904 {
+		b.WriteString(`<workbookPr date1904="1"/>`)
+	}
 	b.WriteString(`<sheets>`)
-	for i, s := range sheets {
+	for i, s := range snap.Sheets {
 		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`, esc(s.Name), i+1, i+1)
 	}
 	b.WriteString(`</sheets>`)
+	if len(snap.Names) > 0 {
+		b.WriteString(`<definedNames>`)
+		for _, n := range snap.Names {
+			attr := ""
+			if n.Sheet >= 0 {
+				attr = fmt.Sprintf(` localSheetId="%d"`, n.Sheet)
+			}
+			body := strings.TrimPrefix(strings.TrimSpace(n.Formula), "=")
+			fmt.Fprintf(&b, `<definedName name="%s"%s>%s</definedName>`, esc(n.Name), attr, esc(body))
+		}
+		b.WriteString(`</definedNames>`)
+	}
 	b.WriteString(`<calcPr calcId="191029" fullCalcOnLoad="1"/>`)
 	b.WriteString(`</workbook>`)
 	return b.String()

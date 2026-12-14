@@ -1,6 +1,10 @@
 package formula
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/The-A-Suite/calc-go-engine/cell"
+)
 
 // MaxNestingDepth bounds recursive parse depth (matches Excel's 64-level cap).
 const MaxNestingDepth = 64
@@ -44,7 +48,13 @@ type Parser struct {
 
 // Parse parses a formula string (an optional leading '=' is allowed).
 func Parse(src string, sheet uint16) (Node, error) {
-	lex, err := NewLexer(src, sheet)
+	return ParseWithSheets(src, sheet, nil)
+}
+
+// ParseWithSheets parses a formula string, resolving sheet-qualified
+// references through sheets (nil disables them).
+func ParseWithSheets(src string, sheet uint16, sheets SheetResolver) (Node, error) {
+	lex, err := NewLexerWithSheets(src, sheet, sheets)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +125,15 @@ func (p *Parser) parseExpr(minBP int) (Node, error) {
 			if !ok1 || !ok2 {
 				return nil, fmt.Errorf("formula: ':' requires two cell references at %d", pos)
 			}
+			// A sheet qualifier on either endpoint applies to the whole range.
+			if ln.Coord.Sheet() != rn.Coord.Sheet() {
+				switch {
+				case ln.ExplicitSheet && !rn.ExplicitSheet:
+					rn.Coord = cell.MakeCoord(ln.Coord.Sheet(), rn.Coord.Row(), rn.Coord.Col())
+				case !ln.ExplicitSheet && rn.ExplicitSheet:
+					ln.Coord = cell.MakeCoord(rn.Coord.Sheet(), ln.Coord.Row(), ln.Coord.Col())
+				}
+			}
 			left = &RangeNode{From: ln.Coord, To: rn.Coord}
 			continue
 		}
@@ -149,9 +168,9 @@ func (p *Parser) parsePrefix() (Node, error) {
 		if err := p.advance(); err != nil {
 			return nil, err
 		}
-		return &RefNode{Coord: tok.Coord}, nil
+		return &RefNode{Coord: tok.Coord, ExplicitSheet: tok.HasSheet}, nil
 	case TokIdent:
-		return p.parseCall()
+		return p.parseCallOrName()
 	case TokLParen:
 		if err := p.advance(); err != nil {
 			return nil, err
@@ -180,14 +199,24 @@ func (p *Parser) parsePrefix() (Node, error) {
 	return nil, fmt.Errorf("formula: unexpected token %q at %d", tok.Text, tok.Pos)
 }
 
-func (p *Parser) parseCall() (Node, error) {
-	name := p.tok.Text
-	pos := p.tok.Pos
+// parseCallOrName handles an identifier in expression position: followed by
+// '(' it is a built-in call, otherwise it is a defined name.
+func (p *Parser) parseCallOrName() (Node, error) {
+	tok := p.tok
+	name := tok.Text
+	pos := tok.Pos
+	sheet := -1
+	if tok.HasSheet {
+		sheet = int(tok.Sheet)
+	}
 	if err := p.advance(); err != nil {
 		return nil, err
 	}
 	if p.tok.Kind != TokLParen {
-		return nil, fmt.Errorf("formula: unknown name %q at %d", name, pos)
+		return &NameNode{Name: name, Sheet: sheet}, nil
+	}
+	if sheet >= 0 {
+		return nil, fmt.Errorf("formula: sheet-qualified function calls are not supported at %d", pos)
 	}
 	if err := p.advance(); err != nil {
 		return nil, err

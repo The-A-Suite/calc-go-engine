@@ -17,11 +17,22 @@ type BoolNode struct{ Value bool }
 // ErrorNode is an error literal such as #REF!.
 type ErrorNode struct{ Err cell.ErrorCode }
 
-// RefNode is a single-cell reference.
-type RefNode struct{ Coord cell.Coord }
+// RefNode is a single-cell reference. ExplicitSheet records whether the sheet
+// was written in the formula (Sheet2!A1) rather than defaulted.
+type RefNode struct {
+	Coord         cell.Coord
+	ExplicitSheet bool
+}
 
 // RangeNode is a rectangular A1:B2 reference.
 type RangeNode struct{ From, To cell.Coord }
+
+// NameNode is a bare defined name. Sheet is -1 for an unqualified name (which
+// resolves against the current sheet) or an explicit sheet index.
+type NameNode struct {
+	Name  string
+	Sheet int
+}
 
 // UnaryNode is a prefix + or -.
 type UnaryNode struct {
@@ -50,6 +61,7 @@ func (*BoolNode) isNode()    {}
 func (*ErrorNode) isNode()   {}
 func (*RefNode) isNode()     {}
 func (*RangeNode) isNode()   {}
+func (*NameNode) isNode()    {}
 func (*UnaryNode) isNode()   {}
 func (*PercentNode) isNode() {}
 func (*BinaryNode) isNode()  {}
