@@ -141,3 +141,19 @@ func TestCompileErrors(t *testing.T) {
 		t.Error("expected arity error for SUM()")
 	}
 }
+
+func TestInternerCeilingErrors(t *testing.T) {
+	src := mapSource{}
+
+	in1 := intern.New()
+	in1.SetMaxBytes(3)
+	wantErr(t, run(t, in1, src, `="abcd"`), cell.ErrNum)
+
+	in2 := intern.New()
+	in2.SetMaxBytes(5)
+	wantErr(t, run(t, in2, src, `="ab"&"cd"`), cell.ErrNum)
+
+	in3 := intern.New()
+	in3.SetMaxBytes(6)
+	wantErr(t, run(t, in3, src, `=UPPER("abcd")`), cell.ErrNum)
+}

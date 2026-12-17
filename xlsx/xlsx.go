@@ -1,14 +1,17 @@
 // Package xlsx reads and writes an OOXML .xlsx subset: multiple sheets, cell
-// values (numbers, text, booleans, errors), formulas with cached values, the
-// 1904 date-system flag, defined names, cell styles/number formats, merged
-// cells, custom column widths and row heights, and frozen panes.
+// values (numbers, text, booleans, errors), formulas with cached values
+// (including shared-formula translation on read), the 1904 date-system flag,
+// defined names, table definitions (`xl/tables/*.xml`), cell styles/number
+// formats, merged cells, custom column widths and row heights, and frozen
+// panes.
 //
 // Imported xl/styles.xml is written back verbatim, so fonts, fills, borders,
 // and number formats survive without being modeled; only the number-format
-// code per style index is exposed. Not handled: shared-formula slaves,
-// calcChain, charts/pivots/images/comments/VBA, unknown-part passthrough, 3D
-// references, and structural edits. Formulas the engine cannot compile fall
-// back to their cached value on read.
+// code per style index is exposed. Not handled: calcChain, charts/pivots/
+// images/comments/VBA, table styles/filters beyond the table definition,
+// unknown-part passthrough, 3D references, and structural edits. Formulas the
+// engine cannot compile (including unresolvable shared groups) fall back to
+// their cached value on read.
 package xlsx
 
 import (

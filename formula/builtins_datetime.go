@@ -311,11 +311,18 @@ func builtinHour(vm *VM, args []Value) cell.CellValue   { return timePart(vm, ar
 func builtinMinute(vm *VM, args []Value) cell.CellValue { return timePart(vm, args, 1) }
 func builtinSecond(vm *VM, args []Value) cell.CellValue { return timePart(vm, args, 2) }
 
-func (vm *VM) clock() time.Time {
+func (vm *VM) clockBase() time.Time {
 	if vm.now == nil {
 		return time.Now()
 	}
 	return vm.now()
+}
+
+func (vm *VM) clock() time.Time {
+	if vm.hasWaveNow {
+		return vm.waveNow
+	}
+	return vm.clockBase()
 }
 
 func clockSerial(t time.Time, withTime bool, sys cell.DateSystem) (float64, cell.ErrorCode) {

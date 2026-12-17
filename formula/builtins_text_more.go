@@ -146,7 +146,7 @@ func builtinTextJoin(vm *VM, args []Value) cell.CellValue {
 		parts = append(parts, s)
 	}
 	for _, arg := range args[2:] {
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			vm.eachCell(arg, add)
 		} else {
 			add(arg.Val)
@@ -357,6 +357,9 @@ func parseValueText(s string, loc format.InputLocale, sys cell.DateSystem) (floa
 	if strings.HasSuffix(s, "%") {
 		percent = true
 		s = strings.TrimSpace(strings.TrimSuffix(s, "%"))
+	}
+	if loc.CurrencySymbol != "" {
+		s = strings.TrimSpace(strings.TrimPrefix(s, loc.CurrencySymbol))
 	}
 	s = strings.TrimSpace(strings.TrimLeft(s, "$€£¥"))
 	if strings.HasPrefix(s, "-") {
@@ -584,8 +587,9 @@ func builtinNumberValue(vm *VM, args []Value) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	decimalSep := "."
-	groupSep := ","
+	loc := vm.inputLocale.WithDefaults()
+	decimalSep := string(loc.Decimal)
+	groupSep := string(loc.Thousands)
 	if len(args) >= 2 {
 		if decimalSep, errv = vm.textOf(args[1]); errv != nil {
 			return *errv

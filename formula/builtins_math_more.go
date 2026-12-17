@@ -27,6 +27,12 @@ func builtinProduct(vm *VM, args []Value) cell.CellValue {
 // 1x1 rectangle so shape checks stay uniform.
 func (vm *VM) rectCells(v Value) (rows, cols int, vals []cell.CellValue) {
 	if v.Ref == nil {
+		if v.Val.Type == cell.TypeArray {
+			if arr := vm.arrayOf(v.Val); arr != nil {
+				return arr.Rows, arr.Cols, arr.Data
+			}
+			return 1, 1, []cell.CellValue{cell.NewError(cell.ErrValue)}
+		}
 		return 1, 1, []cell.CellValue{v.Val}
 	}
 	rect := *v.Ref
@@ -47,7 +53,7 @@ func (vm *VM) rectCells(v Value) (rows, cols int, vals []cell.CellValue) {
 func builtinSumProduct(vm *VM, args []Value) cell.CellValue {
 	rows, cols, vals := vm.rectCells(args[0])
 	acc := make([]float64, len(vals))
-	direct := args[0].Ref == nil
+	direct := args[0].Ref == nil && !vm.isArrayValue(args[0].Val)
 	for i, c := range vals {
 		f, ev := sumProductOperand(c, direct, vm.resolve)
 		if ev != nil {
@@ -60,7 +66,7 @@ func builtinSumProduct(vm *VM, args []Value) cell.CellValue {
 		if r2 != rows || c2 != cols {
 			return cell.NewError(cell.ErrValue)
 		}
-		direct := arg.Ref == nil
+		direct := arg.Ref == nil && !vm.isArrayValue(arg.Val)
 		for i, c := range v2 {
 			f, ev := sumProductOperand(c, direct, vm.resolve)
 			if ev != nil {

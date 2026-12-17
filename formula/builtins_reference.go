@@ -10,6 +10,11 @@ import (
 // builtinRows implements ROWS(array). A scalar operand is a 1x1 array.
 func builtinRows(vm *VM, args []Value) cell.CellValue {
 	if args[0].Ref == nil {
+		if vm.isArrayValue(args[0].Val) {
+			if arr := vm.arrayOf(args[0].Val); arr != nil {
+				return cell.NewNumber(float64(arr.Rows))
+			}
+		}
 		return cell.NewNumber(1)
 	}
 	return cell.NewNumber(float64(args[0].Ref.R2-args[0].Ref.R1) + 1)
@@ -18,6 +23,11 @@ func builtinRows(vm *VM, args []Value) cell.CellValue {
 // builtinColumns implements COLUMNS(array). A scalar operand is a 1x1 array.
 func builtinColumns(vm *VM, args []Value) cell.CellValue {
 	if args[0].Ref == nil {
+		if vm.isArrayValue(args[0].Val) {
+			if arr := vm.arrayOf(args[0].Val); arr != nil {
+				return cell.NewNumber(float64(arr.Cols))
+			}
+		}
 		return cell.NewNumber(1)
 	}
 	return cell.NewNumber(float64(args[0].Ref.C2-args[0].Ref.C1) + 1)

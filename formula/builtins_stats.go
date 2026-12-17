@@ -37,6 +37,10 @@ func builtinModeSingle(vm *VM, args []Value) cell.CellValue {
 	if errp != nil {
 		return *errp
 	}
+	return modeSingleOf(nums)
+}
+
+func modeSingleOf(nums []float64) cell.CellValue {
 	if len(nums) == 0 {
 		return cell.NewError(cell.ErrNA)
 	}

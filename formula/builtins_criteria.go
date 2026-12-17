@@ -266,10 +266,63 @@ func wildcardMatch(pattern, s string) bool {
 	return prev[len(str)]
 }
 
-func builtinCountIf(vm *VM, args []Value) cell.CellValue {
-	crit := parseCriteria(vm.scalar(args[1]), vm.resolve)
+// liftCriteriaArgs evaluates a criteria built-in element-wise when any
+// criteria argument is an array or multi-cell reference. The callback receives
+// one scalar criterion per lifted axis; mismatched shapes pad with #N/A.
+func (vm *VM) liftCriteriaArgs(args []Value, critIdx []int, eval func([]cell.CellValue) cell.CellValue) (cell.CellValue, bool) {
+	lifted := make([]liftArg, len(critIdx))
+	anyArray := false
+	for j, idx := range critIdx {
+		a, ec := vm.liftArg(args[idx])
+		if ec != cell.ErrNone {
+			return cell.NewError(ec), true
+		}
+		lifted[j] = a
+		if a.arr != nil {
+			anyArray = true
+		}
+	}
+	if !anyArray {
+		return cell.CellValue{}, false
+	}
+	rows, cols, _ := broadcastDims(lifted)
+	if rows <= 0 {
+		rows = 1
+	}
+	if cols <= 0 {
+		cols = 1
+	}
+	if errv := vm.matrixLimits(rows, cols); errv != nil {
+		return *errv, true
+	}
+	data := make([]cell.CellValue, rows*cols)
+	crits := make([]cell.CellValue, len(lifted))
+	na := cell.NewError(cell.ErrNA)
+	for r := 0; r < rows; r++ {
+		for c := 0; c < cols; c++ {
+			ok := true
+			for j, a := range lifted {
+				v, in := a.at(r, c, rows, cols)
+				if !in {
+					ok = false
+					break
+				}
+				crits[j] = v
+			}
+			if !ok {
+				data[r*cols+c] = na
+				continue
+			}
+			data[r*cols+c] = eval(crits)
+		}
+	}
+	return vm.newArray(rows, cols, data), true
+}
+
+func (vm *VM) countIfSingle(rangeArg Value, critVal cell.CellValue) cell.CellValue {
+	crit := parseCriteria(critVal, vm.resolve)
 	n := 0
-	vm.eachCell(args[0], func(c cell.CellValue) {
+	vm.eachCell(rangeArg, func(c cell.CellValue) {
 		if crit.matches(c, vm.resolve) {
 			n++
 		}
@@ -277,49 +330,55 @@ func builtinCountIf(vm *VM, args []Value) cell.CellValue {
 	return cell.NewNumber(float64(n))
 }
 
+func builtinCountIf(vm *VM, args []Value) cell.CellValue {
+	if res, lifted := vm.liftCriteriaArgs(args, []int{1}, func(crits []cell.CellValue) cell.CellValue {
+		return vm.countIfSingle(args[0], crits[0])
+	}); lifted {
+		return res
+	}
+	return vm.countIfSingle(args[0], vm.scalar(args[1]))
+}
+
 // aggregateIf walks a single-criterion range and accumulates the sum and count
 // of numeric values in sumArg whose position matches. sumArg is anchored at its
 // top-left and expanded to the criteria range's shape, as Excel does; when
 // hasSum is false the criteria range itself supplies the values.
 func (vm *VM) aggregateIf(rng, sumArg Value, crit criteria, hasSum bool) (sum float64, count int, errVal cell.CellValue) {
-	if rng.Ref == nil {
-		if !crit.matches(rng.Val, vm.resolve) {
-			return 0, 0, cell.CellValue{}
-		}
-		v := rng.Val
-		if hasSum {
-			v = vm.scalar(sumArg)
-		}
-		switch v.Type {
-		case cell.TypeError:
-			return 0, 0, v
-		case cell.TypeNumber:
-			return v.Num, 1, cell.CellValue{}
-		}
-		return 0, 0, cell.CellValue{}
-	}
-
-	r := rng.Ref
+	rows, cols, vals := vm.rectCells(rng)
 	var sumRef *RangeRect
-	if hasSum && sumArg.Ref != nil {
-		sumRef = sumArg.Ref
+	var sumRows, sumCols int
+	var sumVals []cell.CellValue
+	sumIsArray := false
+	if hasSum {
+		switch {
+		case sumArg.Ref != nil:
+			r := *sumArg.Ref
+			sumRef = &r
+		case vm.isArrayValue(sumArg.Val):
+			sumRows, sumCols, sumVals = vm.rectCells(sumArg)
+			sumIsArray = true
+		}
 	}
-
-	for row := r.R1; row <= r.R2; row++ {
-		for col := r.C1; col <= r.C2; col++ {
-			cv := vm.src.CellAt(cell.MakeCoord(r.Sheet, row, col))
+	for row := 0; row < rows; row++ {
+		for col := 0; col < cols; col++ {
+			cv := vals[row*cols+col]
 			if !crit.matches(cv, vm.resolve) {
 				continue
 			}
 			var sv cell.CellValue
 			switch {
 			case sumRef != nil:
-				sr := sumRef.R1 + (row - r.R1)
-				sc := sumRef.C1 + (col - r.C1)
+				sr := sumRef.R1 + uint32(row)
+				sc := sumRef.C1 + uint32(col)
 				if sr >= cell.MaxRows || sc >= cell.MaxCols {
 					continue
 				}
 				sv = vm.src.CellAt(cell.MakeCoord(sumRef.Sheet, sr, sc))
+			case sumIsArray:
+				if row >= sumRows || col >= sumCols {
+					continue
+				}
+				sv = sumVals[row*sumCols+col]
 			case hasSum:
 				sv = vm.scalar(sumArg)
 			default:
@@ -337,28 +396,32 @@ func (vm *VM) aggregateIf(rng, sumArg Value, crit criteria, hasSum bool) (sum fl
 	return sum, count, cell.CellValue{}
 }
 
-func builtinSumIf(vm *VM, args []Value) cell.CellValue {
-	crit := parseCriteria(vm.scalar(args[1]), vm.resolve)
-	hasSum := len(args) >= 3
-	var sumArg Value
-	if hasSum {
-		sumArg = args[2]
-	}
-	sum, _, errVal := vm.aggregateIf(args[0], sumArg, crit, hasSum)
+func (vm *VM) sumIfSingle(rangeArg, sumArg Value, hasSum bool, critVal cell.CellValue) cell.CellValue {
+	crit := parseCriteria(critVal, vm.resolve)
+	sum, _, errVal := vm.aggregateIf(rangeArg, sumArg, crit, hasSum)
 	if errVal.Type == cell.TypeError {
 		return errVal
 	}
 	return cell.NewNumber(sum)
 }
 
-func builtinAverageIf(vm *VM, args []Value) cell.CellValue {
-	crit := parseCriteria(vm.scalar(args[1]), vm.resolve)
-	hasAvg := len(args) >= 3
-	var avgArg Value
-	if hasAvg {
-		avgArg = args[2]
+func builtinSumIf(vm *VM, args []Value) cell.CellValue {
+	hasSum := len(args) >= 3
+	var sumArg Value
+	if hasSum {
+		sumArg = args[2]
 	}
-	sum, count, errVal := vm.aggregateIf(args[0], avgArg, crit, hasAvg)
+	if res, lifted := vm.liftCriteriaArgs(args, []int{1}, func(crits []cell.CellValue) cell.CellValue {
+		return vm.sumIfSingle(args[0], sumArg, hasSum, crits[0])
+	}); lifted {
+		return res
+	}
+	return vm.sumIfSingle(args[0], sumArg, hasSum, vm.scalar(args[1]))
+}
+
+func (vm *VM) averageIfSingle(rangeArg, avgArg Value, hasAvg bool, critVal cell.CellValue) cell.CellValue {
+	crit := parseCriteria(critVal, vm.resolve)
+	sum, count, errVal := vm.aggregateIf(rangeArg, avgArg, crit, hasAvg)
 	if errVal.Type == cell.TypeError {
 		return errVal
 	}
@@ -368,49 +431,60 @@ func builtinAverageIf(vm *VM, args []Value) cell.CellValue {
 	return cell.NewNumber(sum / float64(count))
 }
 
-// valueShape reports a value's grid shape; a scalar is 1x1.
-func (vm *VM) valueShape(v Value) (height, width int) {
-	if v.Ref == nil {
-		return 1, 1
+func builtinAverageIf(vm *VM, args []Value) cell.CellValue {
+	hasAvg := len(args) >= 3
+	var avgArg Value
+	if hasAvg {
+		avgArg = args[2]
 	}
-	return int(v.Ref.R2-v.Ref.R1) + 1, int(v.Ref.C2-v.Ref.C1) + 1
+	if res, lifted := vm.liftCriteriaArgs(args, []int{1}, func(crits []cell.CellValue) cell.CellValue {
+		return vm.averageIfSingle(args[0], avgArg, hasAvg, crits[0])
+	}); lifted {
+		return res
+	}
+	return vm.averageIfSingle(args[0], avgArg, hasAvg, vm.scalar(args[1]))
 }
 
-// offsetCell reads the cell at (row, col) relative to a value's top-left.
-func (vm *VM) offsetCell(v Value, row, col uint32) cell.CellValue {
-	if v.Ref == nil {
-		return v.Val
-	}
-	return vm.src.CellAt(cell.MakeCoord(v.Ref.Sheet, v.Ref.R1+row, v.Ref.C1+col))
+// valueMatrix is a materialized rectangular operand for criteria functions.
+type valueMatrix struct {
+	rows, cols int
+	vals       []cell.CellValue
 }
 
-// ifsCriteria pairs a criteria range with its parsed criterion.
+func (vm *VM) matrixOf(v Value) valueMatrix {
+	rows, cols, vals := vm.rectCells(v)
+	return valueMatrix{rows: rows, cols: cols, vals: vals}
+}
+
+// ifsCriteria pairs a materialized criteria range with its criterion.
 type ifsCriteria struct {
-	rng  Value
+	mat  valueMatrix
 	crit criteria
 }
 
-// criteriaPlan validates a variadic criteria list starting at args[start]
-// (range, criterion, range, criterion, ...) against the shape of its first
-// range. It returns ok=false when a range has a different shape.
-func (vm *VM) criteriaPlan(args []Value, start int) (plan []ifsCriteria, height, width int, ok bool) {
-	height, width = vm.valueShape(args[start])
-	for i := start; i+1 < len(args); i += 2 {
-		h, w := vm.valueShape(args[i])
-		if h != height || w != width {
+// criteriaPlanValues validates criteria ranges against the shape of the first
+// range and pairs each with a scalar criterion value.
+func (vm *VM) criteriaPlanValues(ranges []Value, crits []cell.CellValue) (plan []ifsCriteria, height, width int, ok bool) {
+	if len(ranges) == 0 || len(ranges) != len(crits) {
+		return nil, 0, 0, false
+	}
+	plan = make([]ifsCriteria, len(ranges))
+	for i, rng := range ranges {
+		mat := vm.matrixOf(rng)
+		if i == 0 {
+			height, width = mat.rows, mat.cols
+		} else if mat.rows != height || mat.cols != width {
 			return nil, 0, 0, false
 		}
-		plan = append(plan, ifsCriteria{
-			rng:  args[i],
-			crit: parseCriteria(vm.scalar(args[i+1]), vm.resolve),
-		})
+		plan[i] = ifsCriteria{mat: mat, crit: parseCriteria(crits[i], vm.resolve)}
 	}
 	return plan, height, width, true
 }
 
 func (vm *VM) allMatch(plan []ifsCriteria, row, col uint32) bool {
+	idx := int(row)*plan[0].mat.cols + int(col)
 	for _, ic := range plan {
-		if !ic.crit.matches(vm.offsetCell(ic.rng, row, col), vm.resolve) {
+		if !ic.crit.matches(ic.mat.vals[idx], vm.resolve) {
 			return false
 		}
 	}
@@ -419,13 +493,13 @@ func (vm *VM) allMatch(plan []ifsCriteria, row, col uint32) bool {
 
 // aggregateIfs sums and counts numeric cells of values where every criteria
 // range matches at the same position. All ranges must share one shape.
-func (vm *VM) aggregateIfs(values Value, plan []ifsCriteria, height, width int) (sum float64, count int, errVal cell.CellValue) {
+func (vm *VM) aggregateIfs(values valueMatrix, plan []ifsCriteria, height, width int) (sum float64, count int, errVal cell.CellValue) {
 	for row := 0; row < height; row++ {
 		for col := 0; col < width; col++ {
 			if !vm.allMatch(plan, uint32(row), uint32(col)) {
 				continue
 			}
-			sv := vm.offsetCell(values, uint32(row), uint32(col))
+			sv := values.vals[row*width+col]
 			if sv.Type == cell.TypeError {
 				return 0, 0, sv
 			}
@@ -438,11 +512,8 @@ func (vm *VM) aggregateIfs(values Value, plan []ifsCriteria, height, width int) 
 	return sum, count, cell.CellValue{}
 }
 
-func builtinCountIfs(vm *VM, args []Value) cell.CellValue {
-	if len(args)%2 != 0 {
-		return cell.NewError(cell.ErrValue)
-	}
-	plan, height, width, ok := vm.criteriaPlan(args, 0)
+func (vm *VM) countIfsSingle(ranges []Value, crits []cell.CellValue) cell.CellValue {
+	plan, height, width, ok := vm.criteriaPlanValues(ranges, crits)
 	if !ok {
 		return cell.NewError(cell.ErrValue)
 	}
@@ -457,30 +528,32 @@ func builtinCountIfs(vm *VM, args []Value) cell.CellValue {
 	return cell.NewNumber(float64(n))
 }
 
-func builtinSumIfs(vm *VM, args []Value) cell.CellValue {
-	if len(args) < 3 || (len(args)-1)%2 != 0 {
+func (vm *VM) sumIfsSingle(values Value, ranges []Value, crits []cell.CellValue) cell.CellValue {
+	plan, height, width, ok := vm.criteriaPlanValues(ranges, crits)
+	if !ok {
 		return cell.NewError(cell.ErrValue)
 	}
-	plan, height, width, ok := vm.criteriaPlan(args, 1)
-	if !ok || !vm.sameShape(args[0], height, width) {
+	mat := vm.matrixOf(values)
+	if mat.rows != height || mat.cols != width {
 		return cell.NewError(cell.ErrValue)
 	}
-	sum, _, errVal := vm.aggregateIfs(args[0], plan, height, width)
+	sum, _, errVal := vm.aggregateIfs(mat, plan, height, width)
 	if errVal.Type == cell.TypeError {
 		return errVal
 	}
 	return cell.NewNumber(sum)
 }
 
-func builtinAverageIfs(vm *VM, args []Value) cell.CellValue {
-	if len(args) < 3 || (len(args)-1)%2 != 0 {
+func (vm *VM) averageIfsSingle(values Value, ranges []Value, crits []cell.CellValue) cell.CellValue {
+	plan, height, width, ok := vm.criteriaPlanValues(ranges, crits)
+	if !ok {
 		return cell.NewError(cell.ErrValue)
 	}
-	plan, height, width, ok := vm.criteriaPlan(args, 1)
-	if !ok || !vm.sameShape(args[0], height, width) {
+	mat := vm.matrixOf(values)
+	if mat.rows != height || mat.cols != width {
 		return cell.NewError(cell.ErrValue)
 	}
-	sum, count, errVal := vm.aggregateIfs(args[0], plan, height, width)
+	sum, count, errVal := vm.aggregateIfs(mat, plan, height, width)
 	if errVal.Type == cell.TypeError {
 		return errVal
 	}
@@ -490,7 +563,65 @@ func builtinAverageIfs(vm *VM, args []Value) cell.CellValue {
 	return cell.NewNumber(sum / float64(count))
 }
 
-func (vm *VM) sameShape(v Value, height, width int) bool {
-	h, w := vm.valueShape(v)
-	return h == height && w == width
+// ifsArgs splits a variadic (range, criteria) argument list starting at start.
+func ifsArgs(args []Value, start int) (ranges []Value, critIdx []int) {
+	for i := start; i+1 < len(args); i += 2 {
+		ranges = append(ranges, args[i])
+		critIdx = append(critIdx, i+1)
+	}
+	return ranges, critIdx
+}
+
+func builtinCountIfs(vm *VM, args []Value) cell.CellValue {
+	if len(args)%2 != 0 {
+		return cell.NewError(cell.ErrValue)
+	}
+	ranges, critIdx := ifsArgs(args, 0)
+	if len(ranges) == 0 {
+		return cell.NewError(cell.ErrValue)
+	}
+	if res, lifted := vm.liftCriteriaArgs(args, critIdx, func(crits []cell.CellValue) cell.CellValue {
+		return vm.countIfsSingle(ranges, crits)
+	}); lifted {
+		return res
+	}
+	crits := make([]cell.CellValue, len(critIdx))
+	for i, idx := range critIdx {
+		crits[i] = vm.scalar(args[idx])
+	}
+	return vm.countIfsSingle(ranges, crits)
+}
+
+func builtinSumIfs(vm *VM, args []Value) cell.CellValue {
+	if len(args) < 3 || (len(args)-1)%2 != 0 {
+		return cell.NewError(cell.ErrValue)
+	}
+	ranges, critIdx := ifsArgs(args, 1)
+	if res, lifted := vm.liftCriteriaArgs(args, critIdx, func(crits []cell.CellValue) cell.CellValue {
+		return vm.sumIfsSingle(args[0], ranges, crits)
+	}); lifted {
+		return res
+	}
+	crits := make([]cell.CellValue, len(critIdx))
+	for i, idx := range critIdx {
+		crits[i] = vm.scalar(args[idx])
+	}
+	return vm.sumIfsSingle(args[0], ranges, crits)
+}
+
+func builtinAverageIfs(vm *VM, args []Value) cell.CellValue {
+	if len(args) < 3 || (len(args)-1)%2 != 0 {
+		return cell.NewError(cell.ErrValue)
+	}
+	ranges, critIdx := ifsArgs(args, 1)
+	if res, lifted := vm.liftCriteriaArgs(args, critIdx, func(crits []cell.CellValue) cell.CellValue {
+		return vm.averageIfsSingle(args[0], ranges, crits)
+	}); lifted {
+		return res
+	}
+	crits := make([]cell.CellValue, len(critIdx))
+	for i, idx := range critIdx {
+		crits[i] = vm.scalar(args[idx])
+	}
+	return vm.averageIfsSingle(args[0], ranges, crits)
 }

@@ -18,9 +18,17 @@ type Builtin struct {
 	// than collapsing it to its value, so functions such as ROW can inspect
 	// the coordinates.
 	RefArg0 bool
-	Fn      func(*VM, []Value) cell.CellValue
-	RefFn   func(*VM, []Value) Value
-	LazyFn  func(*VM, []ArgThunk) (cell.CellValue, error)
+	// RefArg1 keeps a bare cell reference in argument 1 as a reference (CELL).
+	RefArg1 bool
+	// ArrayAware functions consume array/reference arguments natively instead
+	// of being scalar-lifted element-wise by the VM.
+	ArrayAware bool
+	// AcceptOmitted keeps TypeOmitted arguments intact (ISOMITTED, REDUCE,
+	// SCAN) instead of normalizing them to Empty.
+	AcceptOmitted bool
+	Fn            func(*VM, []Value) cell.CellValue
+	RefFn         func(*VM, []Value) Value
+	LazyFn        func(*VM, []ArgThunk) (cell.CellValue, error)
 }
 
 var (
@@ -34,6 +42,7 @@ func init() {
 	register("AVERAGE", 1, -1, builtinAverage)
 	register("COUNT", 1, -1, builtinCount)
 	register("COUNTA", 1, -1, builtinCountA)
+	register("COUNTBLANK", 1, 1, builtinCountBlank)
 	register("COUNTIF", 2, 2, builtinCountIf)
 	register("COUNTIFS", 2, -1, builtinCountIfs)
 	register("SUMIF", 2, 3, builtinSumIf)
@@ -46,6 +55,12 @@ func init() {
 	register("PRODUCT", 0, -1, builtinProduct)
 	register("SUMPRODUCT", 1, -1, builtinSumProduct)
 	register("SUBTOTAL", 2, -1, builtinSubtotal)
+	register("AGGREGATE", 3, -1, builtinAggregate)
+	register("MMULT", 2, 2, builtinMMult)
+	register("TRANSPOSE", 1, 1, builtinTranspose)
+	register("MINIFS", 3, -1, builtinMinIfs)
+	register("MAXIFS", 3, -1, builtinMaxIfs)
+	register("MUNIT", 1, 1, builtinMunit)
 
 	// Statistics.
 	register("MEDIAN", 1, -1, builtinMedian)
@@ -59,6 +74,25 @@ func init() {
 	register("RANK.EQ", 2, 3, builtinRankEq)
 	register("PERCENTILE.INC", 2, 2, builtinPercentileInc)
 	register("QUARTILE.INC", 2, 2, builtinQuartileInc)
+	register("MODE.MULT", 1, -1, builtinModeMult)
+	register("RANK.AVG", 2, 3, builtinRankAvg)
+	register("PERCENTILE.EXC", 2, 2, builtinPercentileExc)
+	register("QUARTILE.EXC", 2, 2, builtinQuartileExc)
+	register("CORREL", 2, 2, builtinCorrel)
+	register("COVARIANCE.P", 2, 2, builtinCovarianceP)
+	register("COVARIANCE.S", 2, 2, builtinCovarianceS)
+	register("SLOPE", 2, 2, builtinSlope)
+	register("INTERCEPT", 2, 2, builtinIntercept)
+	register("RSQ", 2, 2, builtinRsq)
+	register("FORECAST.LINEAR", 3, 3, builtinForecastLinear)
+	register("NORM.DIST", 4, 4, builtinNormDist)
+	register("NORM.INV", 3, 3, builtinNormInv)
+	register("NORM.S.DIST", 2, 2, builtinNormSDist)
+	register("NORM.S.INV", 1, 1, builtinNormSInv)
+	register("T.DIST", 3, 3, builtinTDist)
+	register("T.INV", 2, 2, builtinTInv)
+	register("CHISQ.DIST", 3, 3, builtinChiSqDist)
+	register("F.DIST", 4, 4, builtinFDist)
 
 	// Text.
 	register("LEN", 1, 1, builtinLen)
@@ -83,6 +117,14 @@ func init() {
 	register("TEXTJOIN", 3, -1, builtinTextJoin)
 	register("VALUE", 1, 1, builtinValue)
 	register("NUMBERVALUE", 1, 3, builtinNumberValue)
+	register("CLEAN", 1, 1, builtinClean)
+	register("UNICHAR", 1, 1, builtinUnichar)
+	register("UNICODE", 1, 1, builtinUnicode)
+	register("TEXTSPLIT", 2, 6, builtinTextSplit)
+	register("TEXTBEFORE", 2, 6, builtinTextBefore)
+	register("TEXTAFTER", 2, 6, builtinTextAfter)
+	register("VALUETOTEXT", 1, 2, builtinValueToText)
+	register("ARRAYTOTEXT", 1, 2, builtinArrayToText)
 
 	// Logical / information.
 	register("AND", 1, -1, builtinAnd)
@@ -100,10 +142,14 @@ func init() {
 	register("ISNA", 1, 1, builtinIsNA)
 	register("ISEVEN", 1, 1, builtinIsEven)
 	register("ISODD", 1, 1, builtinIsOdd)
+	register("ISNONTEXT", 1, 1, builtinIsNonText)
+	register("T", 1, 1, builtinT)
 	register("N", 1, 1, builtinN)
 	register("NA", 0, 0, builtinNA)
 	register("TYPE", 1, 1, builtinType)
 	register("ERROR.TYPE", 1, 1, builtinErrorType)
+	registerRef("ISREF", 1, 1, builtinIsRef)
+	register("INFO", 1, 1, builtinInfo)
 
 	// Math.
 	register("ROUND", 2, 2, builtinRound)
@@ -128,6 +174,36 @@ func init() {
 	register("GCD", 1, -1, builtinGcd)
 	register("LCM", 1, -1, builtinLcm)
 	register("FACT", 1, 1, builtinFact)
+	register("RAND", 0, 0, builtinRand)
+	register("RANDBETWEEN", 2, 2, builtinRandBetween)
+	register("SEQUENCE", 1, 4, builtinSequence)
+	register("RANDARRAY", 0, 5, builtinRandArray)
+
+	// Dynamic array shaping.
+	register("FILTER", 2, 3, builtinFilter)
+	register("SORT", 1, 4, builtinSort)
+	register("SORTBY", 2, -1, builtinSortBy)
+	register("UNIQUE", 1, 3, builtinUnique)
+	register("HSTACK", 1, -1, builtinHStack)
+	register("VSTACK", 1, -1, builtinVStack)
+	register("TOCOL", 1, 3, builtinToCol)
+	register("TOROW", 1, 3, builtinToRow)
+	register("WRAPCOLS", 2, 3, builtinWrapCols)
+	register("WRAPROWS", 2, 3, builtinWrapRows)
+	register("TAKE", 2, 3, builtinTake)
+	register("DROP", 2, 3, builtinDrop)
+	register("EXPAND", 2, 4, builtinExpand)
+	register("CHOOSECOLS", 2, -1, builtinChooseCols)
+	register("CHOOSEROWS", 2, -1, builtinChooseRows)
+
+	// Higher-order combinators and lambda helpers.
+	registerAcceptOmitted("ISOMITTED", 1, 1, builtinIsOmitted)
+	register("MAP", 2, -1, builtinMap)
+	registerAcceptOmitted("REDUCE", 3, 3, builtinReduce)
+	registerAcceptOmitted("SCAN", 3, 3, builtinScan)
+	register("BYROW", 2, 2, builtinByRow)
+	register("BYCOL", 2, 2, builtinByCol)
+	register("MAKEARRAY", 3, 3, builtinMakeArray)
 
 	// Date & time.
 	register("DATE", 3, 3, builtinDate)
@@ -147,13 +223,28 @@ func init() {
 	register("TODAY", 0, 0, builtinToday)
 	register("NOW", 0, 0, builtinNow)
 	register("DATEDIF", 3, 3, builtinDatedif)
+	register("DAYS360", 2, 3, builtinDays360)
+	register("WEEKNUM", 1, 2, builtinWeeknum)
+	register("ISOWEEKNUM", 1, 1, builtinIsoWeeknum)
+	register("DATEVALUE", 1, 1, builtinDateValue)
+	register("TIMEVALUE", 1, 1, builtinTimeValue)
+	register("YEARFRAC", 2, 3, builtinYearFrac)
+	register("NETWORKDAYS.INTL", 2, 4, builtinNetworkDaysIntl)
+	register("WORKDAY.INTL", 2, 4, builtinWorkdayIntl)
 
 	// Lookup.
 	register("MATCH", 2, 3, builtinMatch)
 	register("VLOOKUP", 3, 4, builtinVLookup)
 	register("HLOOKUP", 3, 4, builtinHLookup)
 	register("XLOOKUP", 3, 6, builtinXLookup)
+	register("XMATCH", 2, 4, builtinXMatch)
 	register("INDEX", 2, 3, builtinIndex)
+	register("CELL", 1, 2, builtinCell)
+	funcTable[len(funcTable)-1].RefArg1 = true
+	registerRef("SHEET", 0, 1, builtinSheet)
+	registerRef("SHEETS", 0, 1, builtinSheets)
+	registerRef("FORMULATEXT", 1, 1, builtinFormulaText)
+	registerRef("ISFORMULA", 1, 1, builtinIsFormula)
 
 	// Reference.
 	register("ROWS", 1, 1, builtinRows)
@@ -163,6 +254,9 @@ func init() {
 	registerRefFn("OFFSET", 3, 5, true, builtinOffset)
 	registerRefFn("INDIRECT", 1, 2, false, builtinIndirect)
 	register("ADDRESS", 2, 5, builtinAddress)
+	registerRef("AREAS", 1, 1, builtinAreas)
+	registerRef("SINGLE", 1, 1, builtinSingle)
+	register("HYPERLINK", 1, 2, builtinHyperlink)
 
 	// Financial.
 	register("PMT", 3, 5, builtinPmt)
@@ -174,6 +268,15 @@ func init() {
 	register("IRR", 1, 2, builtinIrr)
 	register("IPMT", 4, 6, builtinIpmt)
 	register("PPMT", 4, 6, builtinPpmt)
+	register("SLN", 3, 3, builtinSln)
+	register("SYD", 4, 4, builtinSyd)
+	register("DB", 4, 5, builtinDB)
+	register("DDB", 4, 5, builtinDDB)
+	register("EFFECT", 2, 2, builtinEffect)
+	register("NOMINAL", 2, 2, builtinNominal)
+	register("MIRR", 3, 3, builtinMirr)
+	register("XNPV", 3, 3, builtinXnpv)
+	register("XIRR", 2, 3, builtinXirr)
 
 	// Lazy (thunk-based).
 	registerLazy("IF", 2, 3, builtinIF)
@@ -182,6 +285,43 @@ func init() {
 	registerLazy("IFNA", 2, 2, builtinIFNA)
 	registerLazy("CHOOSE", 2, -1, builtinChoose)
 	registerLazy("SWITCH", 3, -1, builtinSwitch)
+
+	// Array-aware aggregates/logical reducers and reference/lookup functions
+	// receive values and references directly rather than being lifted
+	// element-wise.
+	markArrayAware(
+		"AVERAGE", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS",
+		"AVERAGEIF", "AVERAGEIFS", "MAX", "MIN", "SUM", "PRODUCT", "SUMPRODUCT",
+		"SUBTOTAL", "AGGREGATE", "COUNTBLANK", "MMULT", "TRANSPOSE",
+		"MINIFS", "MAXIFS", "MUNIT",
+		"MEDIAN", "MODE.SNGL", "MODE.MULT", "STDEV.S", "STDEV.P", "VAR.S",
+		"VAR.P", "LARGE", "SMALL", "RANK.EQ", "RANK.AVG", "PERCENTILE.INC",
+		"QUARTILE.INC", "PERCENTILE.EXC", "QUARTILE.EXC", "CORREL",
+		"COVARIANCE.P", "COVARIANCE.S", "SLOPE", "INTERCEPT", "RSQ",
+		"FORECAST.LINEAR",
+		"CONCAT", "CONCATENATE", "TEXTJOIN",
+		"AND", "OR", "XOR", "TYPE",
+		"GCD", "LCM",
+		"MATCH", "VLOOKUP", "HLOOKUP", "XLOOKUP", "XMATCH", "INDEX",
+		"CELL", "SHEET", "SHEETS", "FORMULATEXT", "ISFORMULA",
+		"ISREF", "AREAS", "SINGLE",
+		"ROWS", "COLUMNS", "ROW", "COLUMN",
+		"NPV", "IRR", "MIRR", "XNPV", "XIRR",
+		"SEQUENCE", "RANDARRAY",
+		"FILTER", "SORT", "SORTBY", "UNIQUE", "HSTACK", "VSTACK",
+		"TOCOL", "TOROW", "WRAPCOLS", "WRAPROWS", "TAKE", "DROP", "EXPAND",
+		"CHOOSECOLS", "CHOOSEROWS",
+		"TEXTSPLIT", "TEXTBEFORE", "TEXTAFTER", "VALUETOTEXT", "ARRAYTOTEXT",
+		"ISOMITTED", "MAP", "REDUCE", "SCAN", "BYROW", "BYCOL", "MAKEARRAY",
+	)
+}
+
+func markArrayAware(names ...string) {
+	for _, name := range names {
+		if id, ok := funcIndex[name]; ok {
+			funcTable[id].ArrayAware = true
+		}
+	}
 }
 
 func register(name string, min, max int, fn func(*VM, []Value) cell.CellValue) {
@@ -190,6 +330,11 @@ func register(name string, min, max int, fn func(*VM, []Value) cell.CellValue) {
 	}
 	funcIndex[name] = uint16(len(funcTable))
 	funcTable = append(funcTable, Builtin{Name: name, MinArgs: min, MaxArgs: max, Fn: fn})
+}
+
+func registerAcceptOmitted(name string, min, max int, fn func(*VM, []Value) cell.CellValue) {
+	register(name, min, max, fn)
+	funcTable[len(funcTable)-1].AcceptOmitted = true
 }
 
 func registerLazy(name string, min, max int, fn func(*VM, []ArgThunk) (cell.CellValue, error)) {
@@ -245,7 +390,7 @@ func (vm *VM) collectNumbers(args []Value) aggResult {
 		if r.hasErr {
 			return r
 		}
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			vm.eachCell(arg, func(c cell.CellValue) {
 				switch c.Type {
 				case cell.TypeError:
@@ -278,7 +423,28 @@ func (vm *VM) collectNumbers(args []Value) aggResult {
 	return r
 }
 
+func (vm *VM) rangeStatsArg(args []Value) (RangeStats, bool) {
+	if len(args) != 1 || args[0].Ref == nil {
+		return RangeStats{}, false
+	}
+	rs, ok := vm.src.(RangeStatsSource)
+	if !ok {
+		return RangeStats{}, false
+	}
+	ref := args[0].Ref
+	return rs.RangeStats(ref.Sheet, ref.R1, ref.C1, ref.R2, ref.C2), true
+}
+
 func builtinSum(vm *VM, args []Value) cell.CellValue {
+	if st, ok := vm.rangeStatsArg(args); ok {
+		if st.HasErr {
+			return st.Err
+		}
+		if math.IsInf(st.Sum, 0) || math.IsNaN(st.Sum) {
+			return cell.NewError(cell.ErrNum)
+		}
+		return cell.NewNumber(st.Sum)
+	}
 	r := vm.collectNumbers(args)
 	if r.hasErr {
 		return r.errVal
@@ -294,6 +460,15 @@ func builtinSum(vm *VM, args []Value) cell.CellValue {
 }
 
 func builtinMin(vm *VM, args []Value) cell.CellValue {
+	if st, ok := vm.rangeStatsArg(args); ok {
+		if st.HasErr {
+			return st.Err
+		}
+		if st.Count == 0 {
+			return cell.NewNumber(0)
+		}
+		return cell.NewNumber(st.Min)
+	}
 	r := vm.collectNumbers(args)
 	if r.hasErr {
 		return r.errVal
@@ -311,6 +486,15 @@ func builtinMin(vm *VM, args []Value) cell.CellValue {
 }
 
 func builtinMax(vm *VM, args []Value) cell.CellValue {
+	if st, ok := vm.rangeStatsArg(args); ok {
+		if st.HasErr {
+			return st.Err
+		}
+		if st.Count == 0 {
+			return cell.NewNumber(0)
+		}
+		return cell.NewNumber(st.Max)
+	}
 	r := vm.collectNumbers(args)
 	if r.hasErr {
 		return r.errVal
@@ -328,6 +512,15 @@ func builtinMax(vm *VM, args []Value) cell.CellValue {
 }
 
 func builtinAverage(vm *VM, args []Value) cell.CellValue {
+	if st, ok := vm.rangeStatsArg(args); ok {
+		if st.HasErr {
+			return st.Err
+		}
+		if st.Count == 0 {
+			return cell.NewError(cell.ErrDiv0)
+		}
+		return cell.NewNumber(st.Sum / float64(st.Count))
+	}
 	r := vm.collectNumbers(args)
 	if r.hasErr {
 		return r.errVal
@@ -343,9 +536,12 @@ func builtinAverage(vm *VM, args []Value) cell.CellValue {
 }
 
 func builtinCount(vm *VM, args []Value) cell.CellValue {
+	if st, ok := vm.rangeStatsArg(args); ok {
+		return cell.NewNumber(float64(st.Count))
+	}
 	n := 0
 	for _, arg := range args {
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			vm.eachCell(arg, func(c cell.CellValue) {
 				if c.Type == cell.TypeNumber {
 					n++
@@ -368,7 +564,7 @@ func builtinCount(vm *VM, args []Value) cell.CellValue {
 func builtinCountA(vm *VM, args []Value) cell.CellValue {
 	n := 0
 	for _, arg := range args {
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			vm.eachCell(arg, func(c cell.CellValue) {
 				if c.Type != cell.TypeEmpty {
 					n++

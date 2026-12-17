@@ -28,11 +28,10 @@ func (k TileKey) TileRow() uint32 { return uint32((uint64(k) >> 16) & 0x3FFF) }
 func (k TileKey) TileCol() uint32 { return uint32(uint64(k) & 0xFF) }
 
 // Tile holds a flat, cache-friendly block of cells plus bitsets.
-// v1 implements PopulatedMask only; SpillAnchorMask/SpillGhostMask and the
-// spill-owner table are added with dynamic arrays in v3.
 type Tile struct {
 	Cells           [CellsPerTile]cell.CellValue
 	PopulatedMask   [TileSize]uint64
+	SpillGhostMask  [TileSize]uint64
 	MutationVersion uint64
 }
 
@@ -62,5 +61,23 @@ func (t *Tile) Get(row, col uint32) cell.CellValue {
 // IsPopulated reports whether row/col holds a non-empty value.
 func (t *Tile) IsPopulated(row, col uint32) bool {
 	idx := LocalIndex(row, col)
-	return t.PopulatedMask[idx>>6]&(1<<(uint(idx)&63)) != 0
+	return t.PopulatedMask[idx>>6]&(1<<uint(idx&63)) != 0
+}
+
+// SetGhost marks row/col as an active dynamic-array spill ghost cell.
+func (t *Tile) SetGhost(row, col uint32) {
+	idx := LocalIndex(row, col)
+	t.SpillGhostMask[idx>>6] |= 1 << (uint(idx) & 63)
+}
+
+// ClearGhost clears the spill ghost bit for row/col.
+func (t *Tile) ClearGhost(row, col uint32) {
+	idx := LocalIndex(row, col)
+	t.SpillGhostMask[idx>>6] &^= 1 << (uint(idx) & 63)
+}
+
+// IsGhost reports whether row/col is an active spill ghost cell.
+func (t *Tile) IsGhost(row, col uint32) bool {
+	idx := LocalIndex(row, col)
+	return t.SpillGhostMask[idx>>6]&(1<<(uint(idx)&63)) != 0
 }

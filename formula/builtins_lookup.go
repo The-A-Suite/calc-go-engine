@@ -32,6 +32,13 @@ func lookupEqual(lookup, v cell.CellValue, res cell.StringResolver) (bool, cell.
 // false when the reference is 2-D after dereferencing, which MATCH rejects.
 func (vm *VM) rectValues(v Value) ([]cell.CellValue, bool) {
 	if v.Ref == nil {
+		if vm.isArrayValue(v.Val) {
+			arr := vm.arrayOf(v.Val)
+			if arr == nil || (arr.Rows != 1 && arr.Cols != 1) {
+				return nil, false
+			}
+			return append([]cell.CellValue(nil), arr.Data...), true
+		}
 		return []cell.CellValue{v.Val}, true
 	}
 	rect := *v.Ref
@@ -87,6 +94,16 @@ func builtinMatch(vm *VM, args []Value) cell.CellValue {
 	}
 
 	if matchType == 0 {
+		if args[1].Ref != nil && !lookupWildcardPattern(lookup, vm.resolve) {
+			if idx := vm.lookupIndexFor(*args[1].Ref); idx != nil && !idx.hasError {
+				if off, found, usable := vm.lookupIndexFind(idx, lookup, false); usable {
+					if found {
+						return cell.NewNumber(float64(off + 1))
+					}
+					return cell.NewError(cell.ErrNA)
+				}
+			}
+		}
 		for i, v := range vals {
 			eq, ev, hasErr := lookupEqual(lookup, v, vm.resolve)
 			if hasErr {
@@ -159,6 +176,17 @@ func builtinVLookup(vm *VM, args []Value) cell.CellValue {
 	}
 
 	if !approx {
+		if !lookupWildcardPattern(lookup, vm.resolve) {
+			keyRect := RangeRect{Sheet: rect.Sheet, R1: rect.R1, C1: rect.C1, R2: rect.R2, C2: rect.C1}
+			if idx := vm.lookupIndexFor(keyRect); idx != nil {
+				if off, found, usable := vm.lookupIndexFind(idx, lookup, false); usable {
+					if found {
+						return resultAt(off)
+					}
+					return cell.NewError(cell.ErrNA)
+				}
+			}
+		}
 		for i := 0; i < height; i++ {
 			key := vm.src.CellAt(cell.MakeCoord(rect.Sheet, rect.R1+uint32(i), rect.C1))
 			eq, _, hasErr := lookupEqual(lookup, key, vm.resolve)
@@ -198,6 +226,46 @@ func builtinVLookup(vm *VM, args []Value) cell.CellValue {
 // references. Whole-row/column (0 index) forms need dynamic arrays and are
 // rejected with #VALUE! until spills land.
 func builtinIndex(vm *VM, args []Value) cell.CellValue {
+	if args[0].Ref == nil && vm.isArrayValue(args[0].Val) {
+		arr := vm.arrayOf(args[0].Val)
+		if arr == nil {
+			return cell.NewError(cell.ErrValue)
+		}
+		row, errv := vm.intArg(args[1])
+		if errv != nil {
+			return *errv
+		}
+		if row < 0 {
+			return cell.NewError(cell.ErrValue)
+		}
+		col := 0
+		if len(args) >= 3 {
+			c, errv := vm.intArg(args[2])
+			if errv != nil {
+				return *errv
+			}
+			col = c
+			if col < 0 {
+				return cell.NewError(cell.ErrValue)
+			}
+		} else {
+			switch {
+			case arr.Rows == 1:
+				col, row = row, 1
+			case arr.Cols == 1:
+				col = 1
+			default:
+				return cell.NewError(cell.ErrValue)
+			}
+		}
+		if row == 0 || col == 0 {
+			return cell.NewError(cell.ErrValue)
+		}
+		if row > arr.Rows || col > arr.Cols {
+			return cell.NewError(cell.ErrRef)
+		}
+		return arr.Data[(row-1)*arr.Cols+(col-1)]
+	}
 	if args[0].Ref == nil {
 		row, errv := vm.intArg(args[1])
 		if errv != nil {

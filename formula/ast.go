@@ -34,6 +34,24 @@ type NameNode struct {
 	Sheet int
 }
 
+// StructRefNode is a structured table reference such as Sales[Amount] or
+// Sales[[#Headers],[Amount]]. Table is empty for an unqualified reference
+// (for example [@Amount]) that resolves against the table containing the
+// formula cell. Column2 is set for a column range ([Qty]:[Price]).
+type StructRefNode struct {
+	Table   string
+	Column  string
+	Column2 string
+	Item    StructItem
+}
+
+// ArrayNode is an array constant such as {1,2;3,4}. Elems are row-major.
+type ArrayNode struct {
+	Rows  int
+	Cols  int
+	Elems []Node
+}
+
 // UnaryNode is a prefix + or -.
 type UnaryNode struct {
 	Op TokenKind
@@ -43,26 +61,51 @@ type UnaryNode struct {
 // PercentNode is the postfix % operator.
 type PercentNode struct{ X Node }
 
+// ImplicitNode is the prefix @ implicit-intersection operator.
+type ImplicitNode struct{ X Node }
+
 // BinaryNode is an infix operator.
 type BinaryNode struct {
 	Op   TokenKind
 	L, R Node
 }
 
-// CallNode is a built-in function call.
+// CallNode is a built-in function call or a name in call position.
 type CallNode struct {
 	Name string
 	Args []Node
 }
 
-func (*NumberNode) isNode()  {}
-func (*StringNode) isNode()  {}
-func (*BoolNode) isNode()    {}
-func (*ErrorNode) isNode()   {}
-func (*RefNode) isNode()     {}
-func (*RangeNode) isNode()   {}
-func (*NameNode) isNode()    {}
-func (*UnaryNode) isNode()   {}
-func (*PercentNode) isNode() {}
-func (*BinaryNode) isNode()  {}
-func (*CallNode) isNode()    {}
+// OmittedNode is an omitted function argument (for example REDUCE(, arr, f)).
+type OmittedNode struct{}
+
+// OptionalParamNode is an optional LAMBDA parameter written in brackets.
+type OptionalParamNode struct{ Name string }
+
+// SpillNode is the postfix spill reference operator (A1#).
+type SpillNode struct{ X Node }
+
+// InvokeNode is a postfix closure invocation ((expr)(args), LAMBDA(...)(x)).
+type InvokeNode struct {
+	Fn   Node
+	Args []Node
+}
+
+func (*NumberNode) isNode()        {}
+func (*StringNode) isNode()        {}
+func (*BoolNode) isNode()          {}
+func (*ErrorNode) isNode()         {}
+func (*RefNode) isNode()           {}
+func (*RangeNode) isNode()         {}
+func (*NameNode) isNode()          {}
+func (*StructRefNode) isNode()     {}
+func (*ArrayNode) isNode()         {}
+func (*UnaryNode) isNode()         {}
+func (*PercentNode) isNode()       {}
+func (*ImplicitNode) isNode()      {}
+func (*BinaryNode) isNode()        {}
+func (*CallNode) isNode()          {}
+func (*OmittedNode) isNode()       {}
+func (*OptionalParamNode) isNode() {}
+func (*SpillNode) isNode()         {}
+func (*InvokeNode) isNode()        {}

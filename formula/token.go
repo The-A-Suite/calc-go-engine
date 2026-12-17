@@ -13,9 +13,13 @@ const (
 	TokError
 	TokIdent
 	TokRef
+	TokStructRef
 	TokLParen
 	TokRParen
+	TokLBrace
+	TokRBrace
 	TokComma
+	TokSemi
 	TokColon
 	TokPlus
 	TokMinus
@@ -30,6 +34,8 @@ const (
 	TokLte
 	TokGt
 	TokGte
+	TokAt
+	TokHash
 )
 
 // Token is a single lexical token.

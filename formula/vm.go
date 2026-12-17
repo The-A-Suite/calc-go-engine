@@ -1,7 +1,9 @@
 package formula
 
 import (
+	"context"
 	"fmt"
+	randv2 "math/rand/v2"
 	"time"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
@@ -9,9 +11,36 @@ import (
 	"github.com/The-A-Suite/calc-go-engine/pkg/format"
 )
 
+// localStrFlag marks string handles allocated in a worker VM's private string
+// table before the coordinator canonicalizes them into the workbook interner.
+const localStrFlag uint32 = 1 << 31
+
 // CellSource resolves cell values for reference operands.
 type CellSource interface {
 	CellAt(coord cell.Coord) cell.CellValue
+}
+
+// RangeScanner is optionally implemented by sources that can scan a rectangle
+// directly over tile storage; every cell (including empty cells) is visited in
+// row-major order.
+type RangeScanner interface {
+	ScanRange(sheet uint16, r1, c1, r2, c2 uint32, visit func(cell.CellValue))
+}
+
+// RangeStats summarizes numeric cells over a rectangle.
+type RangeStats struct {
+	Sum    float64
+	Count  int
+	Min    float64
+	Max    float64
+	HasErr bool
+	Err    cell.CellValue
+}
+
+// RangeStatsSource optionally provides a fast numeric aggregation path shared
+// by SUM/AVERAGE/MIN/MAX/COUNT.
+type RangeStatsSource interface {
+	RangeStats(sheet uint16, r1, c1, r2, c2 uint32) RangeStats
 }
 
 // SheetResolver is implemented by sources that can map a sheet name to its
@@ -47,6 +76,9 @@ type VM struct {
 	inputLocale  format.InputLocale
 	dateSystem   cell.DateSystem
 	names        NameResolver
+	tables       TableResolver
+	meta         MetaResolver
+	arrays       []*ArrayMatrix
 	nameStack    map[string]bool
 	nameDepth    int
 	nameSheet    uint16
@@ -54,6 +86,25 @@ type VM struct {
 	now          func() time.Time
 	cur          cell.Coord
 	hasCur       bool
+	waveNow      time.Time
+	hasWaveNow   bool
+	waveLocal    bool
+	dynamicDeps  []RangeRect
+	lookupCache  map[lookupCacheKey]*lookupIndex
+	rngSeed      uint64
+	rngEpoch     uint64
+	rng          *randv2.Rand
+	callFunc     uint16
+	callPC       int
+	volatileMemo map[volatileKey]cell.CellValue
+	lambdas      []*lambdaClosure
+	scopes       []map[string]Value
+	callDepth    int
+	tailIters    int
+	ctx          context.Context
+	aborted      error
+	instrCount   uint32
+	localStrings []string
 }
 
 // NewVM returns an execution context.
@@ -74,6 +125,9 @@ func (vm *VM) SetDateSystem(sys cell.DateSystem) { vm.dateSystem = sys }
 // SetNames installs the defined-name resolver used by OpLoadName.
 func (vm *VM) SetNames(nr NameResolver) { vm.names = nr }
 
+// SetTables installs the table resolver used by structured references.
+func (vm *VM) SetTables(tr TableResolver) { vm.tables = tr }
+
 // DateSystem reports the active workbook date epoch.
 func (vm *VM) DateSystem() cell.DateSystem { return vm.dateSystem }
 
@@ -85,7 +139,8 @@ func formatSys(sys cell.DateSystem) format.DateSystem {
 	return format.Date1900
 }
 
-// SetInputLocale configures the separators used by text-to-number parsing.
+// SetInputLocale configures localized numeric-text parsing, NUMBERVALUE
+// defaults, and locale-aware case conversion.
 func (vm *VM) SetInputLocale(loc format.InputLocale) { vm.inputLocale = loc }
 
 // SetClock injects a deterministic clock for TODAY and NOW.
@@ -93,6 +148,67 @@ func (vm *VM) SetClock(clock func() time.Time) {
 	if clock != nil {
 		vm.now = clock
 	}
+}
+
+// SetContext installs a cancellation context. Long-running evaluation polls it
+// cooperatively and aborts with the context error.
+func (vm *VM) SetContext(ctx context.Context) { vm.ctx = ctx }
+
+// EnableLocalInterning routes newly allocated string handles into a per-VM
+// table flagged with localStrFlag, letting the engine's coordinator intern
+// results in deterministic coordinate order after parallel evaluation.
+func (vm *VM) EnableLocalInterning() {
+	if vm.localStrings == nil {
+		vm.localStrings = []string{}
+	}
+}
+
+// ResetLocalStrings clears the per-VM local string table.
+func (vm *VM) ResetLocalStrings() { vm.localStrings = vm.localStrings[:0] }
+
+// LocalStrings exposes the per-VM local string table for handle translation.
+func (vm *VM) LocalStrings() []string { return vm.localStrings }
+
+// checkCancel reports a pending context cancellation, if any.
+func (vm *VM) checkCancel() error {
+	if vm.ctx == nil {
+		return nil
+	}
+	select {
+	case <-vm.ctx.Done():
+		return vm.ctx.Err()
+	default:
+		return nil
+	}
+}
+
+// pollCancel records cancellation for code paths whose signature cannot return
+// an error; the bytecode loop notices vm.aborted and unwinds with the error.
+func (vm *VM) pollCancel() bool {
+	if err := vm.checkCancel(); err != nil {
+		if vm.aborted == nil {
+			vm.aborted = err
+		}
+		return true
+	}
+	return false
+}
+
+// SetWaveNow pins TODAY/NOW to t for all subsequent Run calls until the next
+// call. A recalculation wave uses this so every cell observes one timestamp.
+func (vm *VM) SetWaveNow(t time.Time) {
+	vm.waveNow = t
+	vm.hasWaveNow = true
+	vm.waveLocal = false
+}
+
+// DynamicDeps returns the references resolved by reference-returning calls
+// (OFFSET, INDIRECT) during the most recent Run.
+func (vm *VM) DynamicDeps() []RangeRect {
+	if len(vm.dynamicDeps) == 0 {
+		return nil
+	}
+	return append([]RangeRect(nil), vm.dynamicDeps...)
 }
 
 // SetCurrentCell records the cell a formula is being evaluated in, enabling
@@ -104,7 +220,16 @@ func (vm *VM) SetCurrentCell(c cell.Coord) {
 
 func (vm *VM) currentCell() (cell.Coord, bool) { return vm.cur, vm.hasCur }
 
-func (vm *VM) resolve(id uint32) string { return vm.in.Get(id) }
+func (vm *VM) resolve(id uint32) string {
+	if vm.localStrings != nil && id&localStrFlag != 0 {
+		idx := id &^ localStrFlag
+		if int(idx) < len(vm.localStrings) {
+			return vm.localStrings[idx]
+		}
+		return ""
+	}
+	return vm.in.Get(id)
+}
 
 func (vm *VM) push(v Value) { vm.stack = append(vm.stack, v) }
 
@@ -115,23 +240,84 @@ func (vm *VM) pop() Value {
 }
 
 // scalar dereferences a reference to its top-left cell; scalars pass through.
+// An array in scalar context yields its top-left element.
 func (vm *VM) scalar(v Value) cell.CellValue {
 	if v.Ref == nil {
+		if v.Val.Type == cell.TypeArray {
+			if arr := vm.arrayOf(v.Val); arr != nil && len(arr.Data) > 0 {
+				return arr.Data[0]
+			}
+			return cell.NewError(cell.ErrValue)
+		}
 		return v.Val
 	}
 	return vm.src.CellAt(cell.MakeCoord(v.Ref.Sheet, v.Ref.R1, v.Ref.C1))
 }
 
-// eachCell invokes fn for every cell of a reference, or once for a scalar.
+// eachCell invokes fn for every cell of a reference or array, or once for a
+// scalar.
 func (vm *VM) eachCell(v Value, fn func(cell.CellValue)) {
-	if v.Ref == nil {
-		fn(v.Val)
+	if v.Ref != nil {
+		if sc, ok := vm.src.(RangeScanner); ok {
+			sc.ScanRange(v.Ref.Sheet, v.Ref.R1, v.Ref.C1, v.Ref.R2, v.Ref.C2, fn)
+			return
+		}
+		for r := v.Ref.R1; r <= v.Ref.R2; r++ {
+			for col := v.Ref.C1; col <= v.Ref.C2; col++ {
+				fn(vm.src.CellAt(cell.MakeCoord(v.Ref.Sheet, r, col)))
+			}
+		}
 		return
 	}
-	for r := v.Ref.R1; r <= v.Ref.R2; r++ {
-		for col := v.Ref.C1; col <= v.Ref.C2; col++ {
-			fn(vm.src.CellAt(cell.MakeCoord(v.Ref.Sheet, r, col)))
+	if v.Val.Type == cell.TypeArray {
+		if arr := vm.arrayOf(v.Val); arr != nil {
+			for _, c := range arr.Data {
+				fn(c)
+			}
+			return
 		}
+		fn(cell.NewError(cell.ErrValue))
+		return
+	}
+	fn(v.Val)
+}
+
+// implicitIntersect implements the @ operator. Scalars pass through; a
+// single-cell reference yields its value; a range intersects the current
+// formula cell's row or column. Without a current cell (standalone Evaluate)
+// the top-left cell is used.
+func (vm *VM) implicitIntersect(v Value) cell.CellValue {
+	if v.Ref == nil {
+		if v.Val.Type == cell.TypeArray {
+			return cell.NewError(cell.ErrValue)
+		}
+		return v.Val
+	}
+	ref := v.Ref
+	if ref.R1 == ref.R2 && ref.C1 == ref.C2 {
+		return vm.src.CellAt(cell.MakeCoord(ref.Sheet, ref.R1, ref.C1))
+	}
+	cur, ok := vm.currentCell()
+	if !ok {
+		return vm.scalar(v)
+	}
+	row, col := cur.Row(), cur.Col()
+	switch {
+	case ref.R1 == ref.R2:
+		if col < ref.C1 || col > ref.C2 {
+			return cell.NewError(cell.ErrValue)
+		}
+		return vm.src.CellAt(cell.MakeCoord(ref.Sheet, ref.R1, col))
+	case ref.C1 == ref.C2:
+		if row < ref.R1 || row > ref.R2 {
+			return cell.NewError(cell.ErrValue)
+		}
+		return vm.src.CellAt(cell.MakeCoord(ref.Sheet, row, ref.C1))
+	default:
+		if row < ref.R1 || row > ref.R2 || col < ref.C1 || col > ref.C2 {
+			return cell.NewError(cell.ErrValue)
+		}
+		return vm.src.CellAt(cell.MakeCoord(ref.Sheet, row, col))
 	}
 }
 
@@ -142,26 +328,115 @@ func (vm *VM) constValue(k Const) cell.CellValue {
 	case cell.TypeBool:
 		return cell.NewBool(k.Bool)
 	case cell.TypeString:
-		return cell.NewString(vm.in.Intern(k.Str))
+		return vm.internString(k.Str)
 	case cell.TypeError:
 		return cell.NewError(k.Err)
 	}
 	return cell.NewEmpty()
 }
 
-// Run executes the program and returns the final scalar result.
+// Run executes the program and returns the final scalar result. Top-level
+// array results scalarize to their top-left element until a workbook commits
+// spills; use RunRaw to observe an ArrayMatrix result directly.
 func (vm *VM) Run(p *Program) (cell.CellValue, error) {
+	v, err := vm.RunRaw(p)
+	if err != nil {
+		return cell.CellValue{}, err
+	}
+	return vm.Resolve(v), nil
+}
+
+// RunRaw executes the program and returns the final Value, preserving
+// reference, array, and lambda handles for the caller. Handles remain valid
+// until the next Run call on this VM.
+func (vm *VM) RunRaw(p *Program) (Value, error) {
 	vm.prog = p
 	vm.stack = vm.stack[:0]
+	vm.arrays = vm.arrays[:0]
+	vm.lambdas = vm.lambdas[:0]
+	vm.scopes = vm.scopes[:0]
+	vm.callDepth = 0
+	vm.tailIters = 0
+	vm.aborted = nil
+	vm.instrCount = 0
+	vm.dynamicDeps = vm.dynamicDeps[:0]
+	if !vm.hasWaveNow {
+		vm.waveNow = vm.clockBase()
+		vm.hasWaveNow = true
+		vm.waveLocal = true
+	}
+	defer func() {
+		if vm.waveLocal {
+			vm.hasWaveNow = false
+			vm.waveLocal = false
+		}
+	}()
 	if vm.nameStack != nil {
 		clear(vm.nameStack)
 	}
 	vm.nameDepth = 0
+	vm.resetVolatile()
 	v, err := vm.exec(0, len(p.Code))
 	if err != nil {
-		return cell.CellValue{}, err
+		return Value{}, err
 	}
-	return vm.scalar(v), nil
+	return v, nil
+}
+
+// Resolve scalarizes a top-level Value: references and arrays yield their
+// top-left element; a bare lambda is rejected with #VALUE! and a nested array
+// element with #CALC!.
+func (vm *VM) Resolve(v Value) cell.CellValue {
+	if v.Ref != nil {
+		return vm.scalar(v)
+	}
+	switch v.Val.Type {
+	case cell.TypeOmitted:
+		return cell.NewEmpty()
+	case cell.TypeLambda:
+		return cell.NewError(cell.ErrValue)
+	case cell.TypeArray:
+		arr := vm.arrayOf(v.Val)
+		if arr == nil || len(arr.Data) == 0 {
+			return cell.NewError(cell.ErrValue)
+		}
+		el := arr.Data[0]
+		if el.Type == cell.TypeArray {
+			return cell.NewError(cell.ErrCalc)
+		}
+		if el.Type == cell.TypeLambda {
+			return cell.NewError(cell.ErrValue)
+		}
+		return el
+	default:
+		return v.Val
+	}
+}
+
+// ArrayMatrixOf returns the ArrayMatrix behind a TypeArray value.
+func (vm *VM) ArrayMatrixOf(cv cell.CellValue) *ArrayMatrix {
+	return vm.arrayOf(cv)
+}
+
+// CanonicalizeString translates a worker-local string handle into a shared
+// interner handle using local; shared handles and non-strings pass through.
+func CanonicalizeString(v cell.CellValue, local []string, intern func(string) (uint32, bool)) cell.CellValue {
+	if v.Type != cell.TypeString || v.Handle&localStrFlag == 0 {
+		return v
+	}
+	idx := v.Handle &^ localStrFlag
+	if int(idx) >= len(local) {
+		return cell.NewError(cell.ErrValue)
+	}
+	s := local[idx]
+	if s == "" {
+		return cell.NewString(0)
+	}
+	id, ok := intern(s)
+	if !ok {
+		return cell.NewError(cell.ErrNum)
+	}
+	return cell.NewString(id)
 }
 
 // evalProgram runs a nested program (a defined-name body) while preserving the
@@ -199,6 +474,16 @@ func (vm *VM) exec(start, end int) (Value, error) {
 	p := vm.prog
 
 	for ip := start; ip < end; ip++ {
+		if vm.aborted != nil {
+			return Value{}, vm.aborted
+		}
+		vm.instrCount++
+		if vm.ctx != nil && vm.instrCount&1023 == 0 {
+			if err := vm.checkCancel(); err != nil {
+				vm.aborted = err
+				return Value{}, err
+			}
+		}
 		ins := p.Code[ip]
 		switch ins.Op {
 		case OpPushConst:
@@ -214,74 +499,123 @@ func (vm *VM) exec(start, end int) (Value, error) {
 		case OpAdd, OpSub, OpMul, OpDiv, OpPow:
 			b := vm.pop()
 			a := vm.pop()
-			av, bv := vm.scalar(a), vm.scalar(b)
-			var res cell.CellValue
-			switch ins.Op {
-			case OpAdd:
-				res = cell.Add(av, bv, vm.resolve)
-			case OpSub:
-				res = cell.Sub(av, bv, vm.resolve)
-			case OpMul:
-				res = cell.Mul(av, bv, vm.resolve)
-			case OpDiv:
-				res = cell.Div(av, bv, vm.resolve)
-			case OpPow:
-				res = cell.Pow(av, bv, vm.resolve)
+			apply := func(av, bv cell.CellValue) cell.CellValue {
+				switch ins.Op {
+				case OpAdd:
+					return cell.Add(av, bv, vm.resolve)
+				case OpSub:
+					return cell.Sub(av, bv, vm.resolve)
+				case OpMul:
+					return cell.Mul(av, bv, vm.resolve)
+				case OpDiv:
+					return cell.Div(av, bv, vm.resolve)
+				default:
+					return cell.Pow(av, bv, vm.resolve)
+				}
 			}
-			vm.push(Value{Val: res})
+			if res, lifted := vm.liftBinary(a, b, apply); lifted {
+				vm.push(Value{Val: res})
+			} else {
+				vm.push(Value{Val: apply(vm.scalar(a), vm.scalar(b))})
+			}
 
 		case OpConcat:
 			b := vm.pop()
 			a := vm.pop()
-			s, ec := cell.ConcatStrings(vm.scalar(a), vm.scalar(b), vm.resolve)
-			if ec != cell.ErrNone {
-				vm.push(Value{Val: cell.NewError(ec)})
+			apply := func(av, bv cell.CellValue) cell.CellValue {
+				s, ec := cell.ConcatStrings(av, bv, vm.resolve)
+				if ec != cell.ErrNone {
+					return cell.NewError(ec)
+				}
+				return vm.internString(s)
+			}
+			if res, lifted := vm.liftBinary(a, b, apply); lifted {
+				vm.push(Value{Val: res})
 			} else {
-				vm.push(Value{Val: cell.NewString(vm.in.Intern(s))})
+				vm.push(Value{Val: apply(vm.scalar(a), vm.scalar(b))})
 			}
 
 		case OpEq, OpNeq, OpLt, OpLte, OpGt, OpGte:
 			b := vm.pop()
 			a := vm.pop()
-			cmp, errVal, hasErr := cell.Compare(vm.scalar(a), vm.scalar(b), vm.resolve)
-			if hasErr {
-				vm.push(Value{Val: errVal})
-				continue
-			}
-			var res bool
-			switch ins.Op {
-			case OpEq:
-				eq, ev, e := cell.Equal(vm.scalar(a), vm.scalar(b), vm.resolve)
-				if e {
-					vm.push(Value{Val: ev})
-					continue
+			apply := func(av, bv cell.CellValue) cell.CellValue {
+				switch ins.Op {
+				case OpEq:
+					eq, ev, e := cell.Equal(av, bv, vm.resolve)
+					if e {
+						return ev
+					}
+					return cell.NewBool(eq)
+				case OpNeq:
+					eq, ev, e := cell.Equal(av, bv, vm.resolve)
+					if e {
+						return ev
+					}
+					return cell.NewBool(!eq)
 				}
-				res = eq
-			case OpNeq:
-				eq, ev, e := cell.Equal(vm.scalar(a), vm.scalar(b), vm.resolve)
-				if e {
-					vm.push(Value{Val: ev})
-					continue
+				cmp, ev, hasErr := cell.Compare(av, bv, vm.resolve)
+				if hasErr {
+					return ev
 				}
-				res = !eq
-			case OpLt:
-				res = cmp < 0
-			case OpLte:
-				res = cmp <= 0
-			case OpGt:
-				res = cmp > 0
-			case OpGte:
-				res = cmp >= 0
+				switch ins.Op {
+				case OpLt:
+					return cell.NewBool(cmp < 0)
+				case OpLte:
+					return cell.NewBool(cmp <= 0)
+				case OpGt:
+					return cell.NewBool(cmp > 0)
+				default:
+					return cell.NewBool(cmp >= 0)
+				}
 			}
-			vm.push(Value{Val: cell.NewBool(res)})
+			if res, lifted := vm.liftBinary(a, b, apply); lifted {
+				vm.push(Value{Val: res})
+			} else {
+				vm.push(Value{Val: apply(vm.scalar(a), vm.scalar(b))})
+			}
 
 		case OpNegate:
 			a := vm.pop()
-			vm.push(Value{Val: cell.Negate(vm.scalar(a), vm.resolve)})
+			apply := func(av cell.CellValue) cell.CellValue { return cell.Negate(av, vm.resolve) }
+			if res, lifted := vm.liftUnary(a, apply); lifted {
+				vm.push(Value{Val: res})
+			} else {
+				vm.push(Value{Val: apply(vm.scalar(a))})
+			}
 
 		case OpPercent:
 			a := vm.pop()
-			vm.push(Value{Val: cell.Percent(vm.scalar(a), vm.resolve)})
+			apply := func(av cell.CellValue) cell.CellValue { return cell.Percent(av, vm.resolve) }
+			if res, lifted := vm.liftUnary(a, apply); lifted {
+				vm.push(Value{Val: res})
+			} else {
+				vm.push(Value{Val: apply(vm.scalar(a))})
+			}
+
+		case OpMakeArray:
+			rows, cols := int(ins.A), int(ins.B)
+			n := rows * cols
+			if n > len(vm.stack)-base {
+				return Value{}, fmt.Errorf("formula: stack underflow on array constant")
+			}
+			vals := make([]Value, n)
+			copy(vals, vm.stack[len(vm.stack)-n:])
+			vm.stack = vm.stack[:len(vm.stack)-n]
+			data := make([]cell.CellValue, n)
+			for i, v := range vals {
+				if v.Ref != nil {
+					data[i] = vm.scalar(v)
+				} else if v.Val.Type == cell.TypeArray {
+					data[i] = cell.NewError(cell.ErrValue)
+				} else {
+					data[i] = v.Val
+				}
+			}
+			vm.push(Value{Val: vm.newArray(rows, cols, data)})
+
+		case OpIntersect:
+			a := vm.pop()
+			vm.push(Value{Val: vm.implicitIntersect(a)})
 
 		case OpJump:
 			ip = int(ins.A) - 1
@@ -298,7 +632,32 @@ func (vm *VM) exec(start, end int) (Value, error) {
 			if fn == nil {
 				return Value{}, fmt.Errorf("formula: invalid function id %d", ins.A)
 			}
-			vm.push(Value{Val: fn.Fn(vm, args)})
+			if !fn.AcceptOmitted {
+				for i := range args {
+					if args[i].Ref == nil && args[i].Val.Type == cell.TypeOmitted {
+						args[i] = Value{Val: cell.NewEmpty()}
+					}
+				}
+			}
+			vm.callFunc = uint16(ins.A)
+			vm.callPC = ip
+			if !fn.ArrayAware {
+				if res, lifted := vm.liftCall(fn, args); lifted {
+					if vm.aborted != nil {
+						return Value{}, vm.aborted
+					}
+					vm.push(res)
+					continue
+				}
+			}
+			if fn.Fn == nil {
+				return Value{}, fmt.Errorf("formula: invalid function id %d", ins.A)
+			}
+			res := fn.Fn(vm, args)
+			if vm.aborted != nil {
+				return Value{}, vm.aborted
+			}
+			vm.push(Value{Val: res})
 
 		case OpCallLazy:
 			argc := int(ins.C)
@@ -328,20 +687,95 @@ func (vm *VM) exec(start, end int) (Value, error) {
 			if fn == nil || fn.RefFn == nil {
 				return Value{}, fmt.Errorf("formula: invalid reference function id %d", ins.A)
 			}
-			vm.push(fn.RefFn(vm, args))
+			res := fn.RefFn(vm, args)
+			if res.Ref != nil {
+				vm.dynamicDeps = append(vm.dynamicDeps, *res.Ref)
+			}
+			vm.push(res)
+
+		case OpLoadStructRef:
+			ref := p.StructRefs[ins.A]
+			cur, hasCur := vm.currentCell()
+			rect, ec := ResolveStructRef(vm.tables, ref, cur, hasCur)
+			if ec != cell.ErrNone {
+				vm.push(Value{Val: cell.NewError(ec)})
+				continue
+			}
+			vm.push(Value{Ref: &rect})
+
+		case OpPushOmitted:
+			vm.push(Value{Val: cell.CellValue{Type: cell.TypeOmitted}})
+
+		case OpEnterScope:
+			vm.scopes = append(vm.scopes, make(map[string]Value))
+
+		case OpLeaveScope:
+			if len(vm.scopes) > 0 {
+				vm.scopes = vm.scopes[:len(vm.scopes)-1]
+			}
+
+		case OpBindLocal:
+			name := p.Locals[ins.A]
+			vm.bindLocal(name, vm.pop())
+
+		case OpMakeLambda:
+			if int(ins.A) >= len(p.Lambdas) {
+				return Value{}, fmt.Errorf("formula: invalid lambda id %d", ins.A)
+			}
+			def := p.Lambdas[ins.A]
+			vm.push(Value{Val: vm.newLambda(def.Params, def.Body, vm.captureScopes())})
+
+		case OpCallClosure:
+			argc := int(ins.A)
+			if argc+1 > len(vm.stack)-base {
+				return Value{}, fmt.Errorf("formula: stack underflow on closure call")
+			}
+			args := make([]Value, argc)
+			copy(args, vm.stack[len(vm.stack)-argc:])
+			vm.stack = vm.stack[:len(vm.stack)-argc]
+			callee := vm.pop()
+			if callee.Ref == nil && callee.Val.Type == cell.TypeError {
+				vm.push(Value{Val: callee.Val})
+				continue
+			}
+			if callee.Ref != nil || callee.Val.Type != cell.TypeLambda {
+				vm.push(Value{Val: cell.NewError(cell.ErrValue)})
+				continue
+			}
+			if ins.B != 0 {
+				return Value{}, &tailCall{cv: callee.Val, args: args}
+			}
+			res, err := vm.callLambda(callee.Val, args)
+			if err != nil {
+				return Value{}, err
+			}
+			vm.push(res)
+
+		case OpSpillRef:
+			a := vm.pop()
+			vm.push(vm.resolveSpillRef(a))
 
 		case OpLoadName:
 			nr := p.Names[ins.A]
+			if lv, ok := vm.lookupLocal(nr.Name); ok {
+				vm.push(lv)
+				continue
+			}
 			sheet := vm.nameLookupSheet()
 			if nr.Sheet >= 0 {
 				sheet = uint16(nr.Sheet)
 			}
-			if vm.names == nil {
-				vm.push(Value{Val: cell.NewError(cell.ErrName)})
-				continue
+			var b NameBinding
+			var ok bool
+			if vm.names != nil {
+				b, ok = vm.names.ResolveName(sheet, nr.Name)
 			}
-			b, ok := vm.names.ResolveName(sheet, nr.Name)
 			if !ok {
+				// A bare table name refers to the table's data body.
+				if t, found := vm.resolveBareTable(nr.Name); found {
+					vm.push(t)
+					continue
+				}
 				vm.push(Value{Val: cell.NewError(cell.ErrName)})
 				continue
 			}
@@ -383,6 +817,23 @@ func (vm *VM) exec(start, end int) (Value, error) {
 	top := vm.stack[len(vm.stack)-1]
 	vm.stack = vm.stack[:base]
 	return top, nil
+}
+
+// resolveBareTable resolves a bare identifier that is not a defined name as a
+// table's data body. found reports whether a table with that name exists.
+func (vm *VM) resolveBareTable(name string) (Value, bool) {
+	if vm.tables == nil {
+		return Value{}, false
+	}
+	b, ok := vm.tables.ResolveTable(name)
+	if !ok {
+		return Value{}, false
+	}
+	rect, ok := ResolveTableData(b)
+	if !ok {
+		return Value{Val: cell.NewError(cell.ErrRef)}, true
+	}
+	return Value{Ref: &rect}, true
 }
 
 // Evaluate parses, compiles and runs a formula in one call.

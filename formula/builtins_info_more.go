@@ -48,7 +48,7 @@ func builtinXor(vm *VM, args []Value) cell.CellValue {
 	}
 
 	for _, arg := range args {
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			vm.eachCell(arg, func(c cell.CellValue) { consume(c, false) })
 		} else {
 			consume(arg.Val, true)
@@ -109,6 +109,9 @@ func builtinType(vm *VM, args []Value) cell.CellValue {
 		if rect.R2 != rect.R1 || rect.C2 != rect.C1 {
 			return cell.NewNumber(64)
 		}
+	}
+	if vm.isArrayValue(args[0].Val) {
+		return cell.NewNumber(64)
 	}
 	c := vm.scalar(args[0])
 	switch c.Type {

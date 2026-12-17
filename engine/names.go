@@ -61,7 +61,10 @@ func (wb *Workbook) SetName(dn DefinedName) error {
 	if err != nil {
 		return err
 	}
-	prog, err := formula.Compile(node)
+	prog, err := formula.CompileWithNames(node, func(n string) bool {
+		upper := strings.ToUpper(strings.TrimSpace(n))
+		return upper == name || wb.callableNameLocked(upper)
+	})
 	if err != nil {
 		return err
 	}
@@ -75,6 +78,7 @@ func (wb *Workbook) SetName(dn DefinedName) error {
 		contextSheet: context,
 		prog:         prog,
 	}
+	wb.invalidateGraphLocked()
 	wb.publishLocked()
 	return nil
 }
@@ -96,6 +100,7 @@ func (wb *Workbook) DeleteName(name string, sheet int) bool {
 		return false
 	}
 	delete(wb.names, key)
+	wb.invalidateGraphLocked()
 	wb.publishLocked()
 	return true
 }

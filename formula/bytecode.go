@@ -23,13 +23,36 @@ const (
 	OpGte
 	OpNegate
 	OpPercent
-	OpJump     // A = absolute target instruction index
-	OpCall     // A = function id, B = arg count
-	OpCallLazy // A = function id, B = thunk table offset, C = arg count
-	OpCallRef  // A = function id, B = arg count (result may be a reference)
-	OpLoadName // A = name index (resolve a defined name)
+	OpJump          // A = absolute target instruction index
+	OpCall          // A = function id, B = arg count
+	OpCallLazy      // A = function id, B = thunk table offset, C = arg count
+	OpCallRef       // A = function id, B = arg count (result may be a reference)
+	OpLoadName      // A = name index (resolve a defined name)
+	OpLoadStructRef // A = structured-ref index
+	OpMakeArray     // A = rows, B = cols (pops rows*cols element values)
+	OpIntersect     // implicit intersection (@)
+	OpPushOmitted   // push TypeOmitted (omitted argument)
+	OpEnterScope    // push a lexical scope frame (LET)
+	OpLeaveScope    // pop the innermost lexical scope frame
+	OpBindLocal     // A = local name index; pops a value into the current scope
+	OpMakeLambda    // A = lambda definition index
+	OpCallClosure   // A = arg count (callee is below the args on the stack)
+	OpSpillRef      // A1# spill reference operator
 	OpHalt
 )
+
+// LambdaParam is one LAMBDA parameter. Optional parameters are written in
+// brackets and bind TypeOmitted when omitted at the call site.
+type LambdaParam struct {
+	Name     string
+	Optional bool
+}
+
+// LambdaDef is a compiled LAMBDA body stored in a Program's lambda table.
+type LambdaDef struct {
+	Params []LambdaParam
+	Body   *Program
+}
 
 // Instruction is a single bytecode operation.
 type Instruction struct {
@@ -72,10 +95,13 @@ type NameRef struct {
 
 // Program is compiled bytecode plus its constant/ref/range pools.
 type Program struct {
-	Code   []Instruction
-	Consts []Const
-	Refs   []cell.Coord
-	Ranges []RangeRect
-	Thunks []ArgThunk
-	Names  []NameRef
+	Code       []Instruction
+	Consts     []Const
+	Refs       []cell.Coord
+	Ranges     []RangeRect
+	Thunks     []ArgThunk
+	Names      []NameRef
+	StructRefs []StructRef
+	Locals     []string
+	Lambdas    []LambdaDef
 }

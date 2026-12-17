@@ -39,6 +39,17 @@ func builtinHLookup(vm *VM, args []Value) cell.CellValue {
 	}
 
 	if !approx {
+		if !lookupWildcardPattern(lookup, vm.resolve) {
+			keyRect := RangeRect{Sheet: rect.Sheet, R1: rect.R1, C1: rect.C1, R2: rect.R1, C2: rect.C2}
+			if idx := vm.lookupIndexFor(keyRect); idx != nil {
+				if off, found, usable := vm.lookupIndexFind(idx, lookup, false); usable {
+					if found {
+						return resultAt(off)
+					}
+					return cell.NewError(cell.ErrNA)
+				}
+			}
+		}
 		for i := 0; i < width; i++ {
 			key := vm.src.CellAt(cell.MakeCoord(rect.Sheet, rect.R1, rect.C1+uint32(i)))
 			eq, _, hasErr := lookupEqual(lookup, key, vm.resolve)
@@ -128,6 +139,19 @@ func builtinXLookup(vm *VM, args []Value) cell.CellValue {
 			eq, _, hasErr = cell.Equal(lookup, lookupVals[i], vm.resolve)
 		}
 		return !hasErr && eq
+	}
+
+	if args[1].Ref != nil && !(matchMode == 2 && lookupWildcardPattern(lookup, vm.resolve)) {
+		if idx := vm.lookupIndexFor(*args[1].Ref); idx != nil {
+			if off, found, ok := vm.lookupIndexFind(idx, lookup, searchMode == -1); ok {
+				if found {
+					return returnVals[off]
+				}
+				if matchMode == 0 || matchMode == 2 {
+					return notFound
+				}
+			}
+		}
 	}
 
 	if searchMode == -1 {

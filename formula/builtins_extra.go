@@ -10,7 +10,25 @@ import (
 )
 
 func (vm *VM) strResult(s string) cell.CellValue {
-	return cell.NewString(vm.in.Intern(s))
+	return vm.internString(s)
+}
+
+// internString interns a computed string, returning #NUM! when the interner
+// byte ceiling is exceeded. Worker VMs allocate local handles for deterministic
+// coordinator-side canonicalization.
+func (vm *VM) internString(s string) cell.CellValue {
+	if s == "" {
+		return cell.NewString(0)
+	}
+	if vm.localStrings != nil {
+		vm.localStrings = append(vm.localStrings, s)
+		return cell.NewString(localStrFlag | uint32(len(vm.localStrings)-1))
+	}
+	id, ok := vm.in.TryIntern(s)
+	if !ok {
+		return cell.NewError(cell.ErrNum)
+	}
+	return cell.NewString(id)
 }
 
 func (vm *VM) textOf(v Value) (string, *cell.CellValue) {
@@ -225,7 +243,7 @@ func builtinUpper(vm *VM, args []Value) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	return vm.strResult(strings.ToUpper(s))
+	return vm.strResult(localeUpper(s, vm.inputLocale.CaseLocale))
 }
 
 func builtinLower(vm *VM, args []Value) cell.CellValue {
@@ -233,13 +251,13 @@ func builtinLower(vm *VM, args []Value) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	return vm.strResult(strings.ToLower(s))
+	return vm.strResult(localeLower(s, vm.inputLocale.CaseLocale))
 }
 
 func builtinConcat(vm *VM, args []Value) cell.CellValue {
 	var b strings.Builder
 	for _, arg := range args {
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			var errVal *cell.CellValue
 			vm.eachCell(arg, func(c cell.CellValue) {
 				if errVal != nil {
@@ -316,7 +334,7 @@ func logicalAggregate(vm *VM, args []Value, isAnd bool) cell.CellValue {
 	}
 
 	for _, arg := range args {
-		if arg.Ref != nil {
+		if arg.Ref != nil || vm.isArrayValue(arg.Val) {
 			vm.eachCell(arg, func(c cell.CellValue) { consume(c, false) })
 		} else {
 			consume(arg.Val, true)

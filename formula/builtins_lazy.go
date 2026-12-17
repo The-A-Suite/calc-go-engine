@@ -16,35 +16,12 @@ func (vm *VM) lazyScalar(t ArgThunk) (cell.CellValue, error) {
 }
 
 func builtinIF(vm *VM, th []ArgThunk) (cell.CellValue, error) {
-	cond, err := vm.lazyScalar(th[0])
+	condArg, err := vm.evalLiftThunk(th[0])
 	if err != nil {
 		return cell.CellValue{}, err
 	}
-	if cond.Type == cell.TypeError {
-		return cond, nil
-	}
-	b, ec := cell.ToBool(cond, vm.resolve)
-	if ec != cell.ErrNone {
-		return cell.NewError(ec), nil
-	}
-	if b {
-		return vm.lazyScalar(th[1])
-	}
-	if len(th) >= 3 {
-		return vm.lazyScalar(th[2])
-	}
-	return cell.NewBool(false), nil
-}
-
-func builtinIFS(vm *VM, th []ArgThunk) (cell.CellValue, error) {
-	if len(th)%2 != 0 {
-		return cell.NewError(cell.ErrValue), nil
-	}
-	for i := 0; i < len(th); i += 2 {
-		cond, err := vm.lazyScalar(th[i])
-		if err != nil {
-			return cell.CellValue{}, err
-		}
+	if condArg.arr == nil {
+		cond := condArg.scalar
 		if cond.Type == cell.TypeError {
 			return cond, nil
 		}
@@ -53,32 +30,124 @@ func builtinIFS(vm *VM, th []ArgThunk) (cell.CellValue, error) {
 			return cell.NewError(ec), nil
 		}
 		if b {
-			return vm.lazyScalar(th[i+1])
+			v, err := vm.evalLiftThunk(th[1])
+			if err != nil {
+				return cell.CellValue{}, err
+			}
+			return vm.materializeLift(v), nil
+		}
+		if len(th) >= 3 {
+			v, err := vm.evalLiftThunk(th[2])
+			if err != nil {
+				return cell.CellValue{}, err
+			}
+			return vm.materializeLift(v), nil
+		}
+		return cell.NewBool(false), nil
+	}
+
+	trueArg, err := vm.evalLiftThunk(th[1])
+	if err != nil {
+		return cell.CellValue{}, err
+	}
+	falseArg := liftArg{scalar: cell.NewBool(false)}
+	if len(th) >= 3 {
+		falseArg, err = vm.evalLiftThunk(th[2])
+		if err != nil {
+			return cell.CellValue{}, err
+		}
+	}
+	args := []liftArg{condArg, trueArg, falseArg}
+	res := vm.evalLift(args, func(scalars []cell.CellValue) cell.CellValue {
+		cond := scalars[0]
+		if cond.Type == cell.TypeError {
+			return cond
+		}
+		b, ec := cell.ToBool(cond, vm.resolve)
+		if ec != cell.ErrNone {
+			return cell.NewError(ec)
+		}
+		if b {
+			return scalars[1]
+		}
+		return scalars[2]
+	})
+	return res, nil
+}
+
+func builtinIFS(vm *VM, th []ArgThunk) (cell.CellValue, error) {
+	if len(th)%2 != 0 {
+		return cell.NewError(cell.ErrValue), nil
+	}
+	for i := 0; i < len(th); i += 2 {
+		condArg, err := vm.evalLiftThunk(th[i])
+		if err != nil {
+			return cell.CellValue{}, err
+		}
+		if condArg.arr != nil {
+			return cell.NewError(cell.ErrValue), nil
+		}
+		cond := condArg.scalar
+		if cond.Type == cell.TypeError {
+			return cond, nil
+		}
+		b, ec := cell.ToBool(cond, vm.resolve)
+		if ec != cell.ErrNone {
+			return cell.NewError(ec), nil
+		}
+		if b {
+			v, err := vm.evalLiftThunk(th[i+1])
+			if err != nil {
+				return cell.CellValue{}, err
+			}
+			return vm.materializeLift(v), nil
 		}
 	}
 	return cell.NewError(cell.ErrNA), nil
 }
 
 func builtinIFError(vm *VM, th []ArgThunk) (cell.CellValue, error) {
-	v, err := vm.lazyScalar(th[0])
-	if err != nil {
-		return cell.CellValue{}, err
-	}
-	if v.Type != cell.TypeError {
-		return v, nil
-	}
-	return vm.lazyScalar(th[1])
+	return builtinIFErrorMode(vm, th, false)
 }
 
 func builtinIFNA(vm *VM, th []ArgThunk) (cell.CellValue, error) {
-	v, err := vm.lazyScalar(th[0])
+	return builtinIFErrorMode(vm, th, true)
+}
+
+func builtinIFErrorMode(vm *VM, th []ArgThunk, naOnly bool) (cell.CellValue, error) {
+	isCaught := func(v cell.CellValue) bool {
+		if v.Type != cell.TypeError {
+			return false
+		}
+		return !naOnly || v.Err == cell.ErrNA
+	}
+	a, err := vm.evalLiftThunk(th[0])
 	if err != nil {
 		return cell.CellValue{}, err
 	}
-	if v.Type != cell.TypeError || v.Err != cell.ErrNA {
-		return v, nil
+	if a.arr == nil {
+		v := a.scalar
+		if !isCaught(v) {
+			return v, nil
+		}
+		b, err := vm.evalLiftThunk(th[1])
+		if err != nil {
+			return cell.CellValue{}, err
+		}
+		return vm.materializeLift(b), nil
 	}
-	return vm.lazyScalar(th[1])
+	b, err := vm.evalLiftThunk(th[1])
+	if err != nil {
+		return cell.CellValue{}, err
+	}
+	args := []liftArg{a, b}
+	res := vm.evalLift(args, func(scalars []cell.CellValue) cell.CellValue {
+		if isCaught(scalars[0]) {
+			return scalars[1]
+		}
+		return scalars[0]
+	})
+	return res, nil
 }
 
 func builtinChoose(vm *VM, th []ArgThunk) (cell.CellValue, error) {
@@ -97,14 +166,22 @@ func builtinChoose(vm *VM, th []ArgThunk) (cell.CellValue, error) {
 	if idx < 1 || idx >= len(th) {
 		return cell.NewError(cell.ErrValue), nil
 	}
-	return vm.lazyScalar(th[idx])
-}
-
-func builtinSwitch(vm *VM, th []ArgThunk) (cell.CellValue, error) {
-	expr, err := vm.lazyScalar(th[0])
+	v, err := vm.evalLiftThunk(th[idx])
 	if err != nil {
 		return cell.CellValue{}, err
 	}
+	return vm.materializeLift(v), nil
+}
+
+func builtinSwitch(vm *VM, th []ArgThunk) (cell.CellValue, error) {
+	exprArg, err := vm.evalLiftThunk(th[0])
+	if err != nil {
+		return cell.CellValue{}, err
+	}
+	if exprArg.arr != nil {
+		return cell.NewError(cell.ErrValue), nil
+	}
+	expr := exprArg.scalar
 	if expr.Type == cell.TypeError {
 		return expr, nil
 	}
@@ -119,11 +196,19 @@ func builtinSwitch(vm *VM, th []ArgThunk) (cell.CellValue, error) {
 			return ev, nil
 		}
 		if eq {
-			return vm.lazyScalar(th[i+1])
+			v, err := vm.evalLiftThunk(th[i+1])
+			if err != nil {
+				return cell.CellValue{}, err
+			}
+			return vm.materializeLift(v), nil
 		}
 	}
 	if i < len(th) {
-		return vm.lazyScalar(th[i])
+		v, err := vm.evalLiftThunk(th[i])
+		if err != nil {
+			return cell.CellValue{}, err
+		}
+		return vm.materializeLift(v), nil
 	}
 	return cell.NewError(cell.ErrNA), nil
 }

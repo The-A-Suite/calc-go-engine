@@ -81,9 +81,15 @@ func (l *Lexer) Next() (Token, error) {
 	case c == '\'':
 		return l.lexQuotedSheet()
 	case c == '#':
-		return l.lexError()
+		if tok, ok, err := l.tryLexError(); ok || err != nil {
+			return tok, err
+		}
+		l.pos++
+		return Token{Kind: TokHash, Text: "#", Pos: start}, nil
 	case isIdentStart(c):
 		return l.lexIdent()
+	case c == '[':
+		return l.lexStructRef("", start)
 	}
 
 	switch c {
@@ -93,9 +99,18 @@ func (l *Lexer) Next() (Token, error) {
 	case ')':
 		l.pos++
 		return Token{Kind: TokRParen, Pos: start}, nil
+	case '{':
+		l.pos++
+		return Token{Kind: TokLBrace, Pos: start}, nil
+	case '}':
+		l.pos++
+		return Token{Kind: TokRBrace, Pos: start}, nil
 	case ',':
 		l.pos++
 		return Token{Kind: TokComma, Pos: start}, nil
+	case ';':
+		l.pos++
+		return Token{Kind: TokSemi, Pos: start}, nil
 	case ':':
 		l.pos++
 		return Token{Kind: TokColon, Pos: start}, nil
@@ -120,6 +135,9 @@ func (l *Lexer) Next() (Token, error) {
 	case '&':
 		l.pos++
 		return Token{Kind: TokAmp, Pos: start}, nil
+	case '@':
+		l.pos++
+		return Token{Kind: TokAt, Pos: start}, nil
 	case '=':
 		l.pos++
 		return Token{Kind: TokEq, Pos: start}, nil
@@ -202,17 +220,20 @@ func (l *Lexer) lexString() (Token, error) {
 	return Token{}, fmt.Errorf("formula: unterminated string at %d", start)
 }
 
-func (l *Lexer) lexError() (Token, error) {
+// tryLexError matches an Excel error literal at the current position. It
+// reports ok=false without consuming input when the '#' starts an operator
+// (the spill reference operator A1#) instead.
+func (l *Lexer) tryLexError() (tok Token, ok bool, err error) {
 	start := l.pos
 	rest := l.src[l.pos:]
 	for _, lit := range errorLiterals {
 		if len(rest) >= len(lit) && strings.EqualFold(rest[:len(lit)], lit) {
 			l.pos += len(lit)
 			code, _ := cell.ErrFromLiteral(lit)
-			return Token{Kind: TokError, Text: lit, Err: code, Pos: start}, nil
+			return Token{Kind: TokError, Text: lit, Err: code, Pos: start}, true, nil
 		}
 	}
-	return Token{}, fmt.Errorf("formula: unrecognized error literal at %d", start)
+	return Token{}, false, nil
 }
 
 func (l *Lexer) lexIdent() (Token, error) {
@@ -236,10 +257,17 @@ func (l *Lexer) lexIdent() (Token, error) {
 		return l.qualified(id)
 	}
 
+	// A following '[' starts a structured table reference (Table1[Amount]).
+	if l.pos < len(l.src) && l.src[l.pos] == '[' {
+		return l.lexStructRef(text, start)
+	}
+
 	// A following '(' (ignoring spaces) makes this a function call, including
-	// TRUE()/FALSE(), which are therefore not boolean literals.
+	// TRUE()/FALSE(), which are therefore not boolean literals. Future-function
+	// prefixes written by Excel (_xlfn., _xlfn._xlws., _xlws.) are stripped so
+	// imported modern formulas resolve to their registered names.
 	if l.peekCall() {
-		return Token{Kind: TokIdent, Text: upper, Pos: start}, nil
+		return Token{Kind: TokIdent, Text: stripFuturePrefix(upper), Pos: start}, nil
 	}
 	if upper == "TRUE" || upper == "FALSE" {
 		return Token{Kind: TokBool, Text: upper, Bool: upper == "TRUE", Pos: start}, nil
@@ -248,6 +276,36 @@ func (l *Lexer) lexIdent() (Token, error) {
 		return Token{Kind: TokRef, Text: text, Coord: coord, Pos: start}, nil
 	}
 	return Token{Kind: TokIdent, Text: upper, Pos: start}, nil
+}
+
+// lexStructRef scans a structured table reference starting at l.pos (which
+// points at '['). table is the table name preceding the bracket, or "" for an
+// unqualified reference such as [@Amount]. Brackets are balanced and an
+// apostrophe escapes the next character inside a column name.
+func (l *Lexer) lexStructRef(table string, start int) (Token, error) {
+	if l.pos >= len(l.src) || l.src[l.pos] != '[' {
+		return Token{}, fmt.Errorf("formula: expected '[' at %d", l.pos)
+	}
+	depth := 0
+	for i := l.pos; i < len(l.src); i++ {
+		switch l.src[i] {
+		case '\'':
+			// Escape the following byte, including a bracket.
+			if i+1 < len(l.src) {
+				i++
+			}
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				raw := l.src[start : i+1]
+				l.pos = i + 1
+				return Token{Kind: TokStructRef, Text: raw, Pos: start}, nil
+			}
+		}
+	}
+	return Token{}, fmt.Errorf("formula: unterminated structured reference at %d", start)
 }
 
 // lexQuotedSheet lexes a quoted sheet prefix such as 'My Sheet'! and attaches
@@ -340,6 +398,23 @@ func (l *Lexer) peekCall() bool {
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// stripFuturePrefix removes Excel's xlsx-only function prefixes from an
+// uppercased identifier.
+func stripFuturePrefix(name string) string {
+	for {
+		switch {
+		case strings.HasPrefix(name, "_XLFN._XLWS."):
+			name = name[len("_XLFN._XLWS."):]
+		case strings.HasPrefix(name, "_XLFN."):
+			name = name[len("_XLFN."):]
+		case strings.HasPrefix(name, "_XLWS."):
+			name = name[len("_XLWS."):]
+		default:
+			return name
+		}
+	}
+}
 
 func isIdentStart(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '$'
