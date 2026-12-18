@@ -38,9 +38,9 @@ governance, and the roadmap.
 | Language | Go |
 | Go version pinned in `go.mod` | `1.27.5` |
 | Third-party dependencies | None (standard library only) |
-| Current version | `0.1.0` (`VERSION`) |
-| Release stage | Pre-1.0; public API may change in minor releases |
-| Production status | Headless calculation core works end to end; advanced Excel features are staged across v1–v5 |
+| Current version | `1.4.0` (`VERSION`) |
+| Release stage | v1–v5 and UX-0–UX-5 delivered; Prod-ready gate pending |
+| Production status | Headless calculation core works end to end; not yet production-ready |
 | License | PolyForm Internal Use License 1.0.0 (not OSI open source; internal/commercial use allowed, third-party distribution forbidden) |
 | Architecture spec | [`docs/calc-go-engine-architecture.md`](docs/calc-go-engine-architecture.md) |
 | Public packages | `cell`, `engine`, `formula`, `intern`, `pkg/format`, `storage`, `xlsx` |
@@ -86,7 +86,7 @@ Design constraints:
 ├── CHANGELOG.md              # Keep a Changelog history
 ├── LICENSE                   # PolyForm Internal Use 1.0.0
 ├── README.md                 # Project title
-├── VERSION                   # 0.1.0
+├── VERSION                   # 1.4.0
 ├── VERSIONING.md             # Semantic-versioning and release policy
 ├── go.mod                    # Module path and Go version
 ├── cell/                     # Coordinates, values, coercion, date serials
@@ -1872,7 +1872,7 @@ a new function family needs a fixture file, not runner changes.
 | `AGENTS.md` | graphify knowledge-graph usage rules |
 | `CHANGELOG.md` | Keep-a-Changelog history |
 | `VERSIONING.md` | SemVer policy and release checklist |
-| `VERSION` | Current version (`0.1.0`) |
+| `VERSION` | Current version (`1.4.0`) |
 | `docs/calc-go-engine-architecture.md` | Authoritative architecture/specification |
 | `docs/implementation-plan.md` | Plan index and guiding principle |
 | `docs/VERSIONS.md` | v1–v5 roadmap and gates |
@@ -1935,7 +1935,7 @@ graphify update .        # after code changes
 
 | Capability level | First release |
 |---|---|
-| Pre-v1 development | `0.x.y` (current `0.1.0`) |
+| Pre-v1 development | `0.x.y` |
 | v1 — compute core | `1.0.0` |
 | v2 — reference breadth & function parity | `1.1.0` |
 | v3 — dynamic arrays & modern Excel | `1.2.0` |
@@ -1977,8 +1977,7 @@ corpus round-trips, benchmark targets.
 
 ### 16.4 Current status
 
-- Released snapshot: `0.1.0` (2026-12-13).
-- `Unreleased` adds: expanded date/time/lookup/reference functions, math/
+- Released `1.4.0` (2026-12-18): expanded date/time/lookup/reference functions, math/
   information/text gaps, financial functions, defined names, cross-sheet
   references, the 1904 date system, golden fixtures/CI, style/sheet-layout
   fidelity, shared-formula translation, `_xlfn.`/`_xlws.` prefix handling,
@@ -2091,7 +2090,8 @@ corpus round-trips, benchmark targets.
   `YEARFRAC`/`LEFT`/`RIGHT`/`INDEX` parity fixes. The registered function
   count is 245; the test suite has 339 Go test functions across 88 `_test.go`
   files, 5 fuzz targets, and 12 benchmarks.
-- The project is pre-1.0; the public API may change.
+- The current release is `1.4.0`; the Prod-ready hardening gate (`1.5.0`) is
+  pending, and incompatible public API changes move to `2.0.0`.
 
 ---
 

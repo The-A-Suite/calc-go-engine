@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 lives in [`VERSION`](./VERSION); see [`VERSIONING.md`](./VERSIONING.md) for the
 release policy.
 
-## [Unreleased]
+## [1.4.0] - 2026-12-18
 
 ### Added
 

@@ -42,7 +42,7 @@ function parity, dynamic arrays, concurrency, file fidelity). Those names are
 
 | Roadmap capability level | First module release |
 |---|---|
-| Pre-v1 development | `0.x.y` (current: `0.1.0`) |
+| Pre-v1 development | `0.x.y` |
 | v1 — compute core gate | `1.0.0` |
 | v2 — reference breadth & function parity | `1.1.0` |
 | v3 — dynamic arrays & modern Excel | `1.2.0` |
