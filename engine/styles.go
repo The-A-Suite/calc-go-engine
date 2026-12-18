@@ -13,25 +13,32 @@ import (
 func (wb *Workbook) SetStyles(xml []byte, formats []string) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	pre := wb.beginFullEditLocked()
 	wb.stylesXML = append([]byte(nil), xml...)
 	wb.styleFormats = append([]string(nil), formats...)
+	wb.markAllDirtyLocked()
+	wb.commitFullEditLocked("SetStyles", pre)
 }
 
 // SetCellStyle stores a cell's style index (0 clears it back to the default).
 func (wb *Workbook) SetCellStyle(c cell.Coord, style uint32) error {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
-	if err := wb.checkSheet(c); err != nil {
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
 		return err
 	}
+	c = wb.mergeAnchorLocked(c)
 	if err := wb.checkStyle(style); err != nil {
 		return err
 	}
+	pre := wb.beginFullEditLocked()
 	if style == 0 {
 		delete(wb.cellStyles, c)
-		return nil
+	} else {
+		wb.cellStyles[c] = style
 	}
-	wb.cellStyles[c] = style
+	wb.markAllDirtyLocked()
+	wb.commitFullEditLocked("SetCellStyle", pre)
 	return nil
 }
 

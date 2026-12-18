@@ -1,7 +1,6 @@
 package formula
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -31,10 +30,12 @@ var errorLiterals = []string{
 
 // Lexer tokenizes a canonical (en-US) formula string.
 type Lexer struct {
-	src    string
-	pos    int
-	sheet  uint16
-	sheets SheetResolver
+	src     string
+	pos     int
+	sheet   uint16
+	sheets  SheetResolver
+	fullSrc string
+	offset  int
 }
 
 // NewLexer returns a lexer for src. A leading '=' is optional and ignored.
@@ -45,13 +46,20 @@ func NewLexer(src string, sheet uint16) (*Lexer, error) {
 // NewLexerWithSheets returns a lexer that can resolve sheet-qualified
 // references such as Sheet2!A1.
 func NewLexerWithSheets(src string, sheet uint16, sheets SheetResolver) (*Lexer, error) {
+	full := src
+	offset := 0
 	if len(src) > 0 && src[0] == '=' {
 		src = src[1:]
+		offset = 1
 	}
 	if len(src) > MaxFormulaChars {
-		return nil, fmt.Errorf("formula: exceeds %d characters", MaxFormulaChars)
+		return nil, newParseError(full, offset, "exceeds %d characters", MaxFormulaChars)
 	}
-	return &Lexer{src: src, sheet: sheet, sheets: sheets}, nil
+	return &Lexer{src: src, sheet: sheet, sheets: sheets, fullSrc: full, offset: offset}, nil
+}
+
+func (l *Lexer) errAt(pos int, format string, args ...any) error {
+	return newParseError(l.fullSrc, l.offset+pos, format, args...)
 }
 
 // Next returns the next token.
@@ -89,7 +97,7 @@ func (l *Lexer) Next() (Token, error) {
 	case isIdentStart(c):
 		return l.lexIdent()
 	case c == '[':
-		return l.lexStructRef("", start)
+		return l.lexStructRef(start)
 	}
 
 	switch c {
@@ -163,7 +171,7 @@ func (l *Lexer) Next() (Token, error) {
 		return Token{Kind: TokGt, Pos: start}, nil
 	}
 
-	return Token{}, fmt.Errorf("formula: unexpected character %q at %d", c, start)
+	return Token{}, l.errAt(start, "unexpected character %q", c)
 }
 
 func (l *Lexer) lexNumber() (Token, error) {
@@ -194,7 +202,7 @@ func (l *Lexer) lexNumber() (Token, error) {
 	text := l.src[start:l.pos]
 	f, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		return Token{}, fmt.Errorf("formula: invalid number %q at %d", text, start)
+		return Token{}, l.errAt(start, "invalid number %q", text)
 	}
 	return Token{Kind: TokNumber, Text: text, Num: f, Pos: start}, nil
 }
@@ -217,7 +225,7 @@ func (l *Lexer) lexString() (Token, error) {
 		b.WriteByte(c)
 		l.pos++
 	}
-	return Token{}, fmt.Errorf("formula: unterminated string at %d", start)
+	return Token{}, l.errAt(start, "unterminated string")
 }
 
 // tryLexError matches an Excel error literal at the current position. It
@@ -247,11 +255,11 @@ func (l *Lexer) lexIdent() (Token, error) {
 	// "Sheet1!A1" or "Sheet1!Name" is a qualified reference/name.
 	if bang := l.peekBang(); bang >= 0 {
 		if l.sheets == nil {
-			return Token{}, fmt.Errorf("formula: sheet-qualified reference without a sheet table at %d", start)
+			return Token{}, l.errAt(start, "sheet-qualified reference without a sheet table")
 		}
 		id, ok := l.sheets.SheetID(text)
 		if !ok {
-			return Token{}, fmt.Errorf("formula: unknown sheet %q at %d", text, start)
+			return Token{}, l.errAt(start, "unknown sheet %q", text)
 		}
 		l.pos = bang + 1
 		return l.qualified(id)
@@ -259,7 +267,7 @@ func (l *Lexer) lexIdent() (Token, error) {
 
 	// A following '[' starts a structured table reference (Table1[Amount]).
 	if l.pos < len(l.src) && l.src[l.pos] == '[' {
-		return l.lexStructRef(text, start)
+		return l.lexStructRef(start)
 	}
 
 	// A following '(' (ignoring spaces) makes this a function call, including
@@ -279,12 +287,11 @@ func (l *Lexer) lexIdent() (Token, error) {
 }
 
 // lexStructRef scans a structured table reference starting at l.pos (which
-// points at '['). table is the table name preceding the bracket, or "" for an
-// unqualified reference such as [@Amount]. Brackets are balanced and an
-// apostrophe escapes the next character inside a column name.
-func (l *Lexer) lexStructRef(table string, start int) (Token, error) {
+// points at '['). Brackets are balanced and an apostrophe escapes the next
+// character inside a column name.
+func (l *Lexer) lexStructRef(start int) (Token, error) {
 	if l.pos >= len(l.src) || l.src[l.pos] != '[' {
-		return Token{}, fmt.Errorf("formula: expected '[' at %d", l.pos)
+		return Token{}, l.errAt(l.pos, "expected '['")
 	}
 	depth := 0
 	for i := l.pos; i < len(l.src); i++ {
@@ -305,7 +312,7 @@ func (l *Lexer) lexStructRef(table string, start int) (Token, error) {
 			}
 		}
 	}
-	return Token{}, fmt.Errorf("formula: unterminated structured reference at %d", start)
+	return Token{}, l.errAt(start, "unterminated structured reference")
 }
 
 // lexQuotedSheet lexes a quoted sheet prefix such as 'My Sheet'! and attaches
@@ -331,21 +338,21 @@ func (l *Lexer) lexQuotedSheet() (Token, error) {
 		l.pos++
 	}
 	if !closed {
-		return Token{}, fmt.Errorf("formula: unterminated sheet name at %d", start)
+		return Token{}, l.errAt(start, "unterminated sheet name")
 	}
 	for l.pos < len(l.src) && (l.src[l.pos] == ' ' || l.src[l.pos] == '\t') {
 		l.pos++
 	}
 	if l.pos >= len(l.src) || l.src[l.pos] != '!' {
-		return Token{}, fmt.Errorf("formula: expected '!' after sheet name at %d", start)
+		return Token{}, l.errAt(start, "expected '!' after sheet name")
 	}
 	l.pos++
 	if l.sheets == nil {
-		return Token{}, fmt.Errorf("formula: sheet-qualified reference without a sheet table at %d", start)
+		return Token{}, l.errAt(start, "sheet-qualified reference without a sheet table")
 	}
 	id, ok := l.sheets.SheetID(b.String())
 	if !ok {
-		return Token{}, fmt.Errorf("formula: unknown sheet %q at %d", b.String(), start)
+		return Token{}, l.errAt(start, "unknown sheet %q", b.String())
 	}
 	return l.qualified(id)
 }
@@ -357,7 +364,7 @@ func (l *Lexer) qualified(id uint16) (Token, error) {
 		return Token{}, err
 	}
 	if tok.Kind == TokEOF {
-		return Token{}, fmt.Errorf("formula: missing reference after sheet qualifier")
+		return Token{}, l.errAt(l.pos, "missing reference after sheet qualifier")
 	}
 	tok.Sheet = id
 	tok.HasSheet = true

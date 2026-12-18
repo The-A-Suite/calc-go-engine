@@ -106,11 +106,14 @@ func builtinLeft(vm *VM, args []Value) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	f, errv := vm.numOf(args[1])
-	if errv != nil {
-		return *errv
+	n := 1
+	if len(args) >= 2 {
+		f, errv := vm.numOf(args[1])
+		if errv != nil {
+			return *errv
+		}
+		n = int(math.Trunc(f))
 	}
-	n := int(math.Trunc(f))
 	if n < 0 {
 		return cell.NewError(cell.ErrValue)
 	}
@@ -129,11 +132,14 @@ func builtinRight(vm *VM, args []Value) cell.CellValue {
 	if errv != nil {
 		return *errv
 	}
-	f, errv := vm.numOf(args[1])
-	if errv != nil {
-		return *errv
+	n := 1
+	if len(args) >= 2 {
+		f, errv := vm.numOf(args[1])
+		if errv != nil {
+			return *errv
+		}
+		n = int(math.Trunc(f))
 	}
-	n := int(math.Trunc(f))
 	if n < 0 {
 		return cell.NewError(cell.ErrValue)
 	}

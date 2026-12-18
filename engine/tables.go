@@ -74,6 +74,7 @@ func (wb *Workbook) SetTable(t Table) error {
 		seen[k] = true
 		cols[i] = col
 	}
+	pre := wb.beginFullEditLocked()
 	wb.tables[key] = Table{
 		Name:       name,
 		Sheet:      t.Sheet,
@@ -86,7 +87,9 @@ func (wb *Workbook) SetTable(t Table) error {
 		Columns:    cols,
 	}
 	wb.invalidateGraphLocked()
+	wb.markAllDirtyLocked()
 	wb.publishLocked()
+	wb.commitFullEditLocked("SetTable", pre)
 	return nil
 }
 
@@ -102,9 +105,12 @@ func (wb *Workbook) DeleteTable(name string) bool {
 	if _, ok := wb.tables[key]; !ok {
 		return false
 	}
+	pre := wb.beginFullEditLocked()
 	delete(wb.tables, key)
 	wb.invalidateGraphLocked()
+	wb.markAllDirtyLocked()
 	wb.publishLocked()
+	wb.commitFullEditLocked("DeleteTable", pre)
 	return true
 }
 

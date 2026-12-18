@@ -13,6 +13,12 @@ func IsDatePattern(pattern string) bool {
 	if strings.EqualFold(pattern, "General") {
 		return false
 	}
+	ctx := resolveDateContext(pattern, English)
+	if ctx.err != nil {
+		// Unsupported calendars route to the date renderer so TEXT() returns
+		// #VALUE! rather than mis-formatting as a number.
+		return true
+	}
 	r := []rune(pattern)
 	inQuote := false
 	for i := 0; i < len(r); i++ {
@@ -49,6 +55,14 @@ func IsDatePattern(pattern string) bool {
 			switch unicode.ToLower(c) {
 			case 'y', 'm', 'd', 'h', 's':
 				return true
+			case 'a':
+				if ctx.cjk {
+					return true
+				}
+			case 'g', 'e':
+				if ctx.era {
+					return true
+				}
 			}
 		}
 	}

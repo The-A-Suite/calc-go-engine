@@ -280,12 +280,15 @@ func builtinYearFrac(vm *VM, args []Value) cell.CellValue {
 				denom = 365
 			}
 		} else {
-			years := b.y - a.y
+			// Actual/actual spanning more than one year averages the lengths
+			// of all calendar years from the start year through the end year
+			// inclusive (Excel's YEARFRAC basis-1 rule).
+			years := b.y - a.y + 1
 			if years < 1 {
 				years = 1
 			}
 			sum := 0
-			for y := a.y; y < a.y+years; y++ {
+			for y := a.y; y <= b.y; y++ {
 				sum += daysInYear(y)
 			}
 			denom = float64(sum) / float64(years)

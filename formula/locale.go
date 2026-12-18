@@ -17,6 +17,7 @@ import (
 func TranslateLocalized(src string, loc format.InputLocale) (string, error) {
 	loc = loc.WithDefaults()
 	aliases := normalizeAliases(loc.FuncAliases)
+	errorAliases := normalizeAliases(loc.ErrorAliases)
 	prefix := ""
 	work := src
 	if strings.HasPrefix(work, "=") {
@@ -49,6 +50,22 @@ func TranslateLocalized(src string, loc format.InputLocale) (string, error) {
 				return "", fmt.Errorf("formula: unterminated bracket at %d", i)
 			}
 			b.WriteString(work[i:end])
+			i = end
+		case '#':
+			end := i + 1
+			for end < len(work) {
+				r, size := utf8.DecodeRuneInString(work[end:])
+				if !isErrorLiteralRune(r) {
+					break
+				}
+				end += size
+			}
+			raw := work[i:end]
+			if repl, ok := errorAliases[strings.ToUpper(raw)]; ok {
+				b.WriteString(repl)
+			} else {
+				b.WriteString(raw)
+			}
 			i = end
 		case '(', '{':
 			stack = append(stack, c)
@@ -146,6 +163,7 @@ func ParseLocalized(src string, sheet uint16, sheets SheetResolver, loc format.I
 func ToLocalized(src string, sheet uint16, sheets SheetResolver, loc format.InputLocale) (string, error) {
 	loc = loc.WithDefaults()
 	rev := reverseAliases(loc.FuncAliases)
+	errRev := reverseAliases(loc.ErrorAliases)
 	prefix := ""
 	work := src
 	if strings.HasPrefix(work, "=") {
@@ -187,6 +205,13 @@ func ToLocalized(src string, sheet uint16, sheets SheetResolver, loc format.Inpu
 				stack = stack[:len(stack)-1]
 			}
 			continue
+		case TokError:
+			repl, ok := errRev[strings.ToUpper(tok.Text)]
+			if !ok {
+				continue
+			}
+			end = tok.Pos + len(tok.Text)
+			replacement = repl
 		case TokNumber:
 			end = tok.Pos + len(tok.Text)
 			replacement = tok.Text
@@ -306,9 +331,10 @@ func scanBracketSegment(s string, i int) (int, bool) {
 			j += 2
 			continue
 		}
-		if ch == '[' {
+		switch ch {
+		case '[':
 			depth++
-		} else if ch == ']' {
+		case ']':
 			depth--
 		}
 		j++
@@ -325,6 +351,11 @@ func isLocaleIdentStart(r rune) bool {
 
 func isLocaleIdentPart(r rune) bool {
 	return isLocaleIdentStart(r) || unicode.IsDigit(r) || r == '.'
+}
+
+func isErrorLiteralRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) ||
+		r == '/' || r == '!' || r == '?' || r == '_' || r == '.'
 }
 
 func startsLocalizedNumber(s string, i int, loc format.InputLocale) bool {

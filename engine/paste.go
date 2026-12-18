@@ -1,0 +1,256 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/The-A-Suite/calc-go-engine/cell"
+	"github.com/The-A-Suite/calc-go-engine/formula"
+)
+
+// PasteOptions selects what PasteSpecial copies from the source rectangle.
+type PasteOptions struct {
+	Values       bool // copy computed values (including formula results) as constants
+	Formulas     bool // copy formulas (translated for relative/absolute refs)
+	Formats      bool // copy cell styles (and clear destination styles for unstyled cells)
+	ColumnWidths bool // copy source column widths to destination columns
+	Transpose    bool // transpose rows/columns
+	SkipBlanks   bool // leave destination cells untouched where source cells are blank
+}
+
+// Convenience paste option presets.
+var (
+	PasteAll      = PasteOptions{Values: true, Formulas: true, Formats: true}
+	PasteValues   = PasteOptions{Values: true}
+	PasteFormats  = PasteOptions{Formats: true}
+	PasteFormulas = PasteOptions{Formulas: true}
+)
+
+// PasteSpecial copies the rectangle (r1,c1)-(r2,c2) on sheet into the
+// destination rectangle starting at dst according to opts. The operation is
+// transactional and records a single "Paste" undo command.
+func (wb *Workbook) PasteSpecial(sheet uint16, r1, c1, r2, c2 uint32, dst cell.Coord, opts PasteOptions) error {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if int(sheet) >= len(wb.sheets) {
+		return fmt.Errorf("engine: sheet %d does not exist", sheet)
+	}
+	if err := wb.checkSheetEditableLocked(dst.Sheet()); err != nil {
+		return err
+	}
+	if !opts.Values && !opts.Formulas && !opts.Formats && !opts.ColumnWidths {
+		return fmt.Errorf("engine: paste options must select values, formulas, formats, or column widths")
+	}
+	r1, c1, r2, c2, err := normalizeRect(r1, c1, r2, c2)
+	if err != nil {
+		return err
+	}
+	rows, cols := r2-r1+1, c2-c1+1
+	destRows, destCols := rows, cols
+	if opts.Transpose {
+		destRows, destCols = cols, rows
+	}
+	if err := wb.checkDestinationGhosts(dst.Sheet(), dst.Row(), dst.Col(), destRows, destCols); err != nil {
+		return err
+	}
+	content := wb.collectRangeLocked(sheet, r1, c1, r2, c2)
+	if opts.Transpose && opts.Formulas {
+		for _, item := range content {
+			if item.hasFormula {
+				return fmt.Errorf("engine: transposing formulas is not supported")
+			}
+		}
+	}
+	byCoord := make(map[cell.Coord]rangeCellContent, len(content))
+	for _, item := range content {
+		byCoord[item.coord] = item
+	}
+	pre := wb.captureStateLocked()
+	rollback := func(err error) error {
+		wb.restoreStateLocked(pre)
+		return err
+	}
+	resolver := wb.sheetResolverLocked()
+
+	sourceAt := func(dr, dc uint32) cell.Coord {
+		if opts.Transpose {
+			return cell.MakeCoord(sheet, r1+dc, c1+dr)
+		}
+		return cell.MakeCoord(sheet, r1+dr, c1+dc)
+	}
+	destAt := func(dr, dc uint32) cell.Coord {
+		return cell.MakeCoord(dst.Sheet(), dst.Row()+dr, dst.Col()+dc)
+	}
+	blankItem := func(item rangeCellContent, ok bool) bool {
+		return !ok || (item.val.Type == cell.TypeEmpty && !item.hasFormula && len(item.rich) == 0)
+	}
+
+	contentPaste := opts.Values || opts.Formulas
+	for dr := uint32(0); dr < destRows; dr++ {
+		for dc := uint32(0); dc < destCols; dc++ {
+			item, ok := byCoord[sourceAt(dr, dc)]
+			if opts.SkipBlanks && blankItem(item, ok) {
+				continue
+			}
+			destination := destAt(dr, dc)
+			writeCoord := wb.mergeAnchorLocked(destination)
+			if contentPaste {
+				wb.setValueLocked(writeCoord, cell.NewEmpty())
+				if ok {
+					if item.hasFormula {
+						switch {
+						case opts.Formulas:
+							text, err := formula.ShiftFormula(
+								item.formulaText, item.coord.Sheet(), resolver,
+								int(writeCoord.Row())-int(item.coord.Row()),
+								int(writeCoord.Col())-int(item.coord.Col()),
+							)
+							if item.opaque {
+								if err != nil {
+									text = item.formulaText
+								}
+								if err := wb.setOpaqueFormulaLocked(writeCoord, text, item.val); err != nil {
+									return rollback(err)
+								}
+							} else {
+								if err != nil {
+									return rollback(err)
+								}
+								if err := wb.setFormulaLocked(writeCoord, text); err != nil {
+									return rollback(err)
+								}
+							}
+						case opts.Values:
+							wb.setValueLocked(writeCoord, item.val)
+						}
+					} else if opts.Values && (item.val.Type != cell.TypeEmpty || len(item.rich) > 0) {
+						wb.setValueLocked(writeCoord, item.val)
+						if len(item.rich) > 0 {
+							wb.richText[writeCoord] = append([]byte(nil), item.rich...)
+						}
+					}
+				}
+			}
+			if opts.Formats {
+				if ok && item.hasStyle {
+					wb.cellStyles[destination] = item.style
+				} else {
+					delete(wb.cellStyles, destination)
+				}
+			}
+		}
+	}
+
+	if opts.ColumnWidths {
+		meta := wb.sheetMeta[dst.Sheet()].clone()
+		for i := uint32(0); i < cols; i++ {
+			dstCol := dst.Col() + i
+			if dstCol >= cell.MaxCols {
+				return rollback(fmt.Errorf("engine: pasted column widths out of bounds"))
+			}
+			if w, ok := wb.sheetMeta[sheet].ColWidths[c1+i]; ok {
+				if meta.ColWidths == nil {
+					meta.ColWidths = make(map[uint32]float64)
+				}
+				meta.ColWidths[dstCol] = w
+			}
+		}
+		wb.sheetMeta[dst.Sheet()] = meta
+	}
+
+	if contentPaste || opts.Formats {
+		if err := wb.recompileProgramsLocked(); err != nil {
+			return rollback(err)
+		}
+		wb.markAllDirtyLocked()
+		if _, err := wb.calculateLocked(context.Background()); err != nil {
+			return rollback(err)
+		}
+	} else {
+		wb.publishLocked()
+	}
+	if wb.undoEnabled {
+		wb.commitFullEditLocked("Paste", pre)
+	}
+	return nil
+}
+
+// ClearContents removes values, formulas, rich text, and spill/CSE footprints
+// from the rectangle while preserving cell styles.
+func (wb *Workbook) ClearContents(sheet uint16, r1, c1, r2, c2 uint32) error {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if err := wb.checkSheetEditableLocked(sheet); err != nil {
+		return err
+	}
+	r1, c1, r2, c2, err := normalizeRect(r1, c1, r2, c2)
+	if err != nil {
+		return err
+	}
+	if err := wb.checkDestinationGhosts(sheet, r1, c1, r2-r1+1, c2-c1+1); err != nil {
+		return err
+	}
+	pre := wb.captureStateLocked()
+	rollback := func(err error) error {
+		wb.restoreStateLocked(pre)
+		return err
+	}
+	content := wb.collectRangeLocked(sheet, r1, c1, r2, c2)
+	changed := false
+	for _, item := range content {
+		if item.val.Type == cell.TypeEmpty && !item.hasFormula && len(item.rich) == 0 {
+			continue
+		}
+		wb.setValueLocked(item.coord, cell.NewEmpty())
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	wb.markAllDirtyLocked()
+	wb.invalidateGraphLocked()
+	if _, err := wb.calculateLocked(context.Background()); err != nil {
+		return rollback(err)
+	}
+	if wb.undoEnabled {
+		wb.commitFullEditLocked("Clear", pre)
+	}
+	return nil
+}
+
+// ClearFormats removes cell styles from the rectangle while preserving cell
+// contents and layout metadata.
+func (wb *Workbook) ClearFormats(sheet uint16, r1, c1, r2, c2 uint32) error {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if err := wb.checkSheetEditableLocked(sheet); err != nil {
+		return err
+	}
+	r1, c1, r2, c2, err := normalizeRect(r1, c1, r2, c2)
+	if err != nil {
+		return err
+	}
+	pre := wb.captureStateLocked()
+	rollback := func(err error) error {
+		wb.restoreStateLocked(pre)
+		return err
+	}
+	changed := false
+	for c := range wb.cellStyles {
+		if inRect(sheet, r1, c1, r2, c2, c) {
+			delete(wb.cellStyles, c)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	wb.markAllDirtyLocked()
+	if _, err := wb.calculateLocked(context.Background()); err != nil {
+		return rollback(err)
+	}
+	if wb.undoEnabled {
+		wb.commitFullEditLocked("Clear", pre)
+	}
+	return nil
+}

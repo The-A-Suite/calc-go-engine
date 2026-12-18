@@ -25,6 +25,13 @@ import (
 // active dynamic-array spill ghost.
 var ErrSpillProtected = errors.New("engine: cell is part of an active spill range")
 
+// ErrSheetProtected is returned when an edit targets a protected sheet.
+var ErrSheetProtected = errors.New("engine: sheet is protected")
+
+// ErrWorkbookProtected is returned when a structural workbook edit is attempted
+// while workbook structure protection is enabled.
+var ErrWorkbookProtected = errors.New("engine: workbook structure is protected")
+
 const (
 	defaultIterateCount = 100
 	defaultIterateDelta = 0.001
@@ -38,32 +45,53 @@ func defaultWorkers() int {
 	return 1
 }
 
-// Sheet is sheet-level identity. Rich metadata (visibility, tab color, date
-// system) is added in later versions.
+// SheetVisibility is a sheet's workbook visibility state.
+type SheetVisibility uint8
+
+const (
+	// SheetVisible is a normal visible sheet.
+	SheetVisible SheetVisibility = iota
+	// SheetHidden is a hidden sheet (unhide via the UI).
+	SheetHidden
+	// SheetVeryHidden is a very-hidden sheet (only visible through VBA/API).
+	SheetVeryHidden
+)
+
+// Sheet is sheet-level identity.
 type Sheet struct {
-	ID   uint16
-	Name string
+	ID         uint16
+	Name       string
+	Visibility SheetVisibility
 }
 
 // Snapshot is an immutable, copy-on-write view of the workbook. Readers may use
 // it without locking while writes proceed against the live workbook.
 type Snapshot struct {
-	Tiles        map[storage.TileKey]*storage.Tile
-	Formulas     map[cell.Coord]uint32
-	CellStyles   map[cell.Coord]uint32
-	SheetMeta    map[uint16]SheetMeta
-	Sheets       []Sheet
-	Names        []DefinedName
-	Tables       []Table
-	Date1904     bool
-	StylesXML    []byte
-	StyleFormats []string
-	Spills       map[cell.Coord]formula.RangeRect
-	ArrayRefs    map[cell.Coord]formula.RangeRect
-	Iterative    bool
-	IterateCount int
-	IterateDelta float64
-	In           *intern.Interner
+	Tiles                map[storage.TileKey]*storage.Tile
+	Formulas             map[cell.Coord]uint32
+	OpaqueFormulas       map[cell.Coord]uint32
+	RichText             map[cell.Coord][]byte
+	CellStyles           map[cell.Coord]uint32
+	SheetMeta            map[uint16]SheetMeta
+	Sheets               []Sheet
+	Names                []DefinedName
+	Tables               []Table
+	Date1904             bool
+	StylesXML            []byte
+	StyleFormats         []string
+	Spills               map[cell.Coord]formula.RangeRect
+	SpillBlockers        map[cell.Coord]cell.Coord
+	ArrayRefs            map[cell.Coord]formula.RangeRect
+	ColumnSegments       map[storage.ColumnKey][]*storage.ColumnSegment
+	DataTables           map[cell.Coord]DataTable
+	Iterative            bool
+	IterateCount         int
+	IterateDelta         float64
+	PrecisionAsDisplayed bool
+	StructureProtected   bool
+	FilePath             string
+	Extras               PackageExtras
+	In                   *intern.Interner
 }
 
 // CellAt implements formula.CellSource.
@@ -77,15 +105,29 @@ func (s *Snapshot) CellAt(c cell.Coord) cell.CellValue {
 
 // FormulaText returns the source formula text for a cell, if it has one.
 func (s *Snapshot) FormulaText(c cell.Coord) (string, bool) {
-	id, ok := s.Formulas[c]
-	if !ok {
-		return "", false
+	if id, ok := s.Formulas[c]; ok {
+		return s.In.Get(id), true
 	}
-	return s.In.Get(id), true
+	if id, ok := s.OpaqueFormulas[c]; ok {
+		return s.In.Get(id), true
+	}
+	return "", false
 }
 
 // SheetCount implements formula.MetaResolver.
 func (s *Snapshot) SheetCount() int { return len(s.Sheets) }
+
+// FileName implements formula.WorkbookInfoResolver for CELL("filename").
+func (s *Snapshot) FileName() string { return s.FilePath }
+
+// SheetName implements formula.WorkbookInfoResolver. It returns the display
+// name of the sheet, or "" when the index is out of range.
+func (s *Snapshot) SheetName(sheet uint16) string {
+	if int(sheet) < len(s.Sheets) {
+		return s.Sheets[sheet].Name
+	}
+	return ""
+}
 
 // CellFormat implements formula.MetaResolver.
 func (s *Snapshot) CellFormat(c cell.Coord) string {
@@ -109,41 +151,89 @@ func (s *Snapshot) SpillRange(c cell.Coord) (formula.RangeRect, bool) {
 
 // Workbook is a mutable workbook state that publishes immutable snapshots.
 type Workbook struct {
-	mu             sync.Mutex
-	tiles          map[storage.TileKey]*storage.Tile
-	shared         map[storage.TileKey]bool // tiles referenced by the published snapshot
-	formulas       map[cell.Coord]uint32    // cell -> interned formula text
-	cellStyles     map[cell.Coord]uint32    // cell -> style index (0 = default)
-	sheetMeta      map[uint16]SheetMeta     // per-sheet layout metadata
-	names          map[string]*nameEntry    // defined names, keyed by scope+name
-	tables         map[string]Table         // tables, keyed by lowercase name
-	stylesXML      []byte                   // imported xl/styles.xml, preserved verbatim
-	styleFormats   []string                 // style index -> number-format code
-	sheets         []Sheet
-	in             *intern.Interner
-	programs       map[progKey]*formula.Program // (formula text, sheet) -> compiled program
-	inputLocale    format.InputLocale
-	date1904       bool
-	clock          func() time.Time
-	randomSeed     uint64
-	epoch          uint64
-	spills         map[cell.Coord]*spillRecord
-	arrayRects     map[cell.Coord]formula.RangeRect // CSE array-formula footprints
-	iterate        bool
-	iterateCount   int
-	iterateDelta   float64
-	workers        int
-	graphDirty     bool
-	staticAdjCache map[cell.Coord][]cell.Coord
-	nodesCache     []cell.Coord
-	staticSchedule []passTask
-	snap           atomic.Pointer[Snapshot]
-	snaps          []weak.Pointer[Snapshot]
+	mu                   sync.Mutex
+	tiles                map[storage.TileKey]*storage.Tile
+	shared               map[storage.TileKey]bool // tiles referenced by the published snapshot
+	tileGen              uint64                   // bumped when a tile map entry is replaced or the map is swapped
+	writeTileKey         storage.TileKey          // last writable tile cache (guarded by writeTileGen)
+	writeTile            *storage.Tile
+	writeTileGen         uint64
+	formulas             map[cell.Coord]uint32 // cell -> interned formula text
+	opaqueFormulas       map[cell.Coord]uint32 // unsupported formulas preserved verbatim
+	richText             map[cell.Coord][]byte // cell -> raw rich-text run XML
+	cellStyles           map[cell.Coord]uint32 // cell -> style index (0 = default)
+	sheetMeta            map[uint16]SheetMeta  // per-sheet layout metadata
+	names                map[string]*nameEntry // defined names, keyed by scope+name
+	tables               map[string]Table      // tables, keyed by lowercase name
+	stylesXML            []byte                // imported xl/styles.xml, preserved verbatim
+	styleFormats         []string              // style index -> number-format code
+	sheets               []Sheet
+	in                   *intern.Interner
+	programs             map[progKey]*formula.Program // (formula text, sheet) -> compiled program
+	inputLocale          format.InputLocale
+	date1904             bool
+	clock                func() time.Time
+	randomSeed           uint64
+	epoch                uint64
+	spills               map[cell.Coord]*spillRecord
+	spillBlockers        map[cell.Coord]cell.Coord
+	arrayRects           map[cell.Coord]formula.RangeRect // CSE array-formula footprints
+	segments             map[storage.ColumnKey][]*storage.ColumnSegment
+	segShared            map[*storage.ColumnSegment]bool
+	segDirtyCols         map[storage.ColumnKey]struct{}
+	segGen               uint64
+	segCacheKey          storage.ColumnKey
+	segCacheList         []*storage.ColumnSegment
+	segCacheGen          uint64
+	segCacheOK           bool
+	segWriteKey          storage.ColumnKey
+	segWriteSeg          *storage.ColumnSegment
+	segWriteGen          uint64
+	segWriteOK           bool
+	initialValsBuf       []cell.CellValue
+	durable              *storage.DurableSlab
+	spillSlabHandles     map[storage.Handle]struct{}
+	dataTables           map[cell.Coord]DataTable // what-if data tables keyed by corner formula
+	scenarios            map[string]Scenario      // named what-if scenario inputs
+	iterate              bool
+	iterateCount         int
+	iterateDelta         float64
+	workers              int
+	graphDirty           bool
+	volatileKnown        bool
+	volatileFlag         bool
+	staticAdjCache       map[cell.Coord][]cell.Coord
+	nodesCache           []cell.Coord
+	formulaCols          []colCount
+	staticSchedule       []passTask
+	staticMaxSCC         int
+	stats                EngineStats
+	dirtyCells           map[cell.Coord]struct{}
+	dirtyFormulas        map[cell.Coord]struct{}
+	dirtyAll             bool
+	depIndex             *depIndex
+	closureQueueBuf      []uint32
+	calcMode             CalcMode
+	batchDepth           int
+	precisionAsDisplayed bool
+	structureProtected   bool
+	fileName             string
+	arraySeen            bool
+	undoLimit            int
+	undoGroups           []undoGroup
+	snap                 atomic.Pointer[Snapshot]
+	snaps                []weak.Pointer[Snapshot]
+	undoEnabled          bool
+	undoStack            []EditCommand
+	redoStack            []EditCommand
+	extras               PackageExtras
 }
 
-// spillRecord tracks the rectangle claimed by a dynamic-array formula anchor.
+// spillRecord tracks the rectangle claimed by a dynamic-array formula anchor
+// and its promoted durable-slab array handle.
 type spillRecord struct {
-	rect formula.RangeRect
+	rect        formula.RangeRect
+	arrayHandle storage.Handle
 }
 
 // progKey scopes a compiled formula to the sheet whose context it was parsed
@@ -168,26 +258,69 @@ func New() *Workbook {
 // sheets from the file contents.
 func NewBlank() *Workbook {
 	wb := &Workbook{
-		tiles:        make(map[storage.TileKey]*storage.Tile),
-		shared:       make(map[storage.TileKey]bool),
-		formulas:     make(map[cell.Coord]uint32),
-		cellStyles:   make(map[cell.Coord]uint32),
-		sheetMeta:    make(map[uint16]SheetMeta),
-		names:        make(map[string]*nameEntry),
-		tables:       make(map[string]Table),
-		spills:       make(map[cell.Coord]*spillRecord),
-		arrayRects:   make(map[cell.Coord]formula.RangeRect),
-		iterateCount: defaultIterateCount,
-		iterateDelta: defaultIterateDelta,
-		workers:      defaultWorkers(),
-		graphDirty:   true,
-		in:           intern.New(),
-		programs:     make(map[progKey]*formula.Program),
-		inputLocale:  format.InputEN,
-		clock:        time.Now,
+		tiles:          make(map[storage.TileKey]*storage.Tile),
+		shared:         make(map[storage.TileKey]bool),
+		formulas:       make(map[cell.Coord]uint32),
+		opaqueFormulas: make(map[cell.Coord]uint32),
+		richText:       make(map[cell.Coord][]byte),
+		cellStyles:     make(map[cell.Coord]uint32),
+		sheetMeta:      make(map[uint16]SheetMeta),
+		names:          make(map[string]*nameEntry),
+		tables:         make(map[string]Table),
+		spills:         make(map[cell.Coord]*spillRecord),
+		spillBlockers:  make(map[cell.Coord]cell.Coord),
+		arrayRects:     make(map[cell.Coord]formula.RangeRect),
+		segments:       make(map[storage.ColumnKey][]*storage.ColumnSegment),
+		segShared:      make(map[*storage.ColumnSegment]bool),
+		dataTables:     make(map[cell.Coord]DataTable),
+		scenarios:      make(map[string]Scenario),
+		iterateCount:   defaultIterateCount,
+		iterateDelta:   defaultIterateDelta,
+		workers:        defaultWorkers(),
+		graphDirty:     true,
+		undoEnabled:    true,
+		dirtyAll:       true,
+		dirtyCells:     make(map[cell.Coord]struct{}),
+		dirtyFormulas:  make(map[cell.Coord]struct{}),
+		in:             intern.New(),
+		durable:        storage.NewDurableSlab(),
+		programs:       make(map[progKey]*formula.Program),
+		inputLocale:    format.InputEN,
+		clock:          time.Now,
 	}
 	wb.publishLocked()
 	return wb
+}
+
+// SetFileName sets the workbook file path reported by CELL("filename"). Editing
+// the name marks formulas dirty so the next calculation refreshes CELL results.
+func (wb *Workbook) SetFileName(path string) {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if wb.fileName == path {
+		return
+	}
+	wb.fileName = path
+	wb.markAllDirtyLocked()
+	wb.publishLocked()
+}
+
+// FileName returns the workbook file path reported by CELL("filename").
+func (wb *Workbook) FileName() string {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	return wb.fileName
+}
+
+// SheetName returns the display name of the sheet, or "" when the index is out
+// of range.
+func (wb *Workbook) SheetName(sheet uint16) string {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if int(sheet) < len(wb.sheets) {
+		return wb.sheets[sheet].Name
+	}
+	return ""
 }
 
 // SetInputLocale configures the localized number parsing (VALUE, NUMBERVALUE),
@@ -196,7 +329,10 @@ func NewBlank() *Workbook {
 func (wb *Workbook) SetInputLocale(loc format.InputLocale) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	pre := wb.beginFullEditLocked()
 	wb.inputLocale = loc
+	wb.markAllDirtyLocked()
+	wb.commitFullEditLocked("SetInputLocale", pre)
 }
 
 // SetIterative enables or disables iterative circular-reference calculation.
@@ -205,6 +341,7 @@ func (wb *Workbook) SetInputLocale(loc format.InputLocale) {
 func (wb *Workbook) SetIterative(enabled bool, maxIterations int, maxChange float64) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	pre := wb.beginFullEditLocked()
 	wb.iterate = enabled
 	if maxIterations > 0 {
 		wb.iterateCount = maxIterations
@@ -216,6 +353,9 @@ func (wb *Workbook) SetIterative(enabled bool, maxIterations int, maxChange floa
 	} else {
 		wb.iterateDelta = defaultIterateDelta
 	}
+	wb.markAllDirtyLocked()
+	wb.publishLocked()
+	wb.commitFullEditLocked("SetIterative", pre)
 }
 
 // Iterative reports the active iterative-calculation settings.
@@ -252,6 +392,7 @@ func (wb *Workbook) SetClock(clock func() time.Time) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
 	wb.clock = clock
+	wb.markAllDirtyLocked()
 }
 
 // SetSeed configures the deterministic PRNG seed used by RAND/RANDBETWEEN.
@@ -261,6 +402,7 @@ func (wb *Workbook) SetSeed(seed uint64) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
 	wb.randomSeed = seed
+	wb.markAllDirtyLocked()
 }
 
 // Epoch reports the current recalculation wave number.
@@ -275,7 +417,11 @@ func (wb *Workbook) Epoch() uint64 {
 func (wb *Workbook) SetDate1904(on bool) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	pre := wb.beginFullEditLocked()
 	wb.date1904 = on
+	wb.markAllDirtyLocked()
+	wb.publishLocked()
+	wb.commitFullEditLocked("SetDate1904", pre)
 }
 
 // Date1904 reports whether the workbook uses the 1904 date system.
@@ -317,6 +463,9 @@ func (wb *Workbook) AddSheet(name string) (uint16, error) {
 	}
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	if wb.structureProtected {
+		return 0, ErrWorkbookProtected
+	}
 	for _, s := range wb.sheets {
 		if strings.EqualFold(s.Name, name) {
 			return 0, fmt.Errorf("engine: sheet %q already exists", name)
@@ -325,9 +474,12 @@ func (wb *Workbook) AddSheet(name string) (uint16, error) {
 	if len(wb.sheets) >= cell.MaxSheets {
 		return 0, fmt.Errorf("engine: too many sheets")
 	}
+	pre := wb.beginFullEditLocked()
 	id := uint16(len(wb.sheets))
 	wb.sheets = append(wb.sheets, Sheet{ID: id, Name: name})
+	wb.markAllDirtyLocked()
 	wb.publishLocked()
+	wb.commitFullEditLocked("AddSheet", pre)
 	return id, nil
 }
 
@@ -345,32 +497,52 @@ func (wb *Workbook) SetValue(c cell.Coord, v cell.CellValue) error {
 	cell.AssertStoredValid(v)
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
-	if err := wb.checkSheet(c); err != nil {
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
 		return err
 	}
+	c = wb.mergeAnchorLocked(c)
 	if wb.isGhostLocked(c) {
 		return ErrSpillProtected
 	}
+	pre := wb.beginCellEditLocked(c)
+	wb.setValueLocked(c, v)
+	wb.commitCellEditLocked("SetValue", []cell.Coord{c}, pre)
+	return nil
+}
+
+// setValueLocked stores v at c, clearing formulas and spill/CSE footprints.
+func (wb *Workbook) setValueLocked(c cell.Coord, v cell.CellValue) {
+	cell.AssertStoredValid(v)
+	wb.markCellDirtyLocked(c)
 	if _, ok := wb.spills[c]; ok {
+		wb.markAllDirtyLocked()
 		wb.clearSpillLocked(c)
 	}
 	if _, ok := wb.arrayRects[c]; ok {
+		wb.markAllDirtyLocked()
 		wb.clearArrayRectsLocked(c)
 	}
 	if _, hadFormula := wb.formulas[c]; hadFormula {
 		delete(wb.formulas, c)
 		wb.invalidateGraphLocked()
 	}
+	delete(wb.opaqueFormulas, c)
+	delete(wb.richText, c)
+	v = wb.applyPrecisionLocked(c, v)
 	wb.tileForWrite(c).Set(c.Row(), c.Col(), v)
-	return nil
+	wb.syncSegmentCellLocked(c, v)
 }
 
 // invalidateGraphLocked marks cached formula precedents stale.
 func (wb *Workbook) invalidateGraphLocked() {
 	wb.graphDirty = true
+	wb.volatileKnown = false
 	wb.staticAdjCache = nil
 	wb.nodesCache = nil
+	wb.formulaCols = nil
 	wb.staticSchedule = nil
+	wb.staticMaxSCC = 0
+	wb.depIndex = nil
 }
 
 // SetFormula stores a canonical en-US formula in a cell. It is parsed and
@@ -379,13 +551,19 @@ func (wb *Workbook) invalidateGraphLocked() {
 func (wb *Workbook) SetFormula(c cell.Coord, text string) error {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
-	if err := wb.checkSheet(c); err != nil {
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
 		return err
 	}
+	c = wb.mergeAnchorLocked(c)
 	if wb.isGhostLocked(c) {
 		return ErrSpillProtected
 	}
-	return wb.setFormulaLocked(c, text)
+	pre := wb.beginCellEditLocked(c)
+	if err := wb.setFormulaLocked(c, text); err != nil {
+		return err
+	}
+	wb.commitCellEditLocked("SetFormula", []cell.Coord{c}, pre)
+	return nil
 }
 
 // SetLocalizedFormula translates text from the workbook's current input locale
@@ -393,9 +571,10 @@ func (wb *Workbook) SetFormula(c cell.Coord, text string) error {
 func (wb *Workbook) SetLocalizedFormula(c cell.Coord, text string) error {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
-	if err := wb.checkSheet(c); err != nil {
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
 		return err
 	}
+	c = wb.mergeAnchorLocked(c)
 	if wb.isGhostLocked(c) {
 		return ErrSpillProtected
 	}
@@ -403,7 +582,35 @@ func (wb *Workbook) SetLocalizedFormula(c cell.Coord, text string) error {
 	if err != nil {
 		return err
 	}
-	return wb.setFormulaLocked(c, canonical)
+	pre := wb.beginCellEditLocked(c)
+	if err := wb.setFormulaLocked(c, canonical); err != nil {
+		return err
+	}
+	wb.commitCellEditLocked("SetLocalizedFormula", []cell.Coord{c}, pre)
+	return nil
+}
+
+// ensureProgramLocked compiles and caches a formula program when a restored
+// formula ID has no cached program (for example after an older full-state undo
+// replaced the program cache and a redo restored the formula cell).
+func (wb *Workbook) ensureProgramLocked(c cell.Coord, id uint32) {
+	key := progKey{id: id, sheet: c.Sheet()}
+	if wb.programs[key] != nil {
+		return
+	}
+	text := wb.in.Get(id)
+	if text == "" {
+		return
+	}
+	node, err := formula.ParseWithSheets(text, c.Sheet(), wb.sheetResolverLocked())
+	if err != nil {
+		return
+	}
+	prog, err := formula.CompileWithNames(node, wb.callableNameLocked)
+	if err != nil {
+		return
+	}
+	wb.programs[key] = prog
 }
 
 func (wb *Workbook) setFormulaLocked(c cell.Coord, text string) error {
@@ -415,21 +622,106 @@ func (wb *Workbook) setFormulaLocked(c cell.Coord, text string) error {
 	if err != nil {
 		return err
 	}
+	id, ok := wb.in.TryIntern(text)
+	if !ok {
+		return fmt.Errorf("engine: string interner ceiling exceeded")
+	}
 	if _, ok := wb.spills[c]; ok {
+		wb.markAllDirtyLocked()
 		wb.clearSpillLocked(c)
 	}
 	if _, ok := wb.arrayRects[c]; ok {
+		wb.markAllDirtyLocked()
+		wb.clearArrayRectsLocked(c)
+	}
+	wb.programs[progKey{id: id, sheet: c.Sheet()}] = prog
+	wb.formulas[c] = id
+	delete(wb.opaqueFormulas, c)
+	delete(wb.richText, c)
+	wb.markFormulaDirtyLocked(c)
+	wb.invalidateGraphLocked()
+	wb.tileForWrite(c).Set(c.Row(), c.Col(), cell.NewEmpty())
+	wb.syncSegmentCellLocked(c, cell.NewEmpty())
+	return nil
+}
+
+// SetOpaqueFormula stores a formula the engine cannot compile along with its
+// cached value. Opaque formulas are not recalculated; they are reported by
+// FormulaText/FORMULATEXT/ISFORMULA and round-trip through .xlsx and .calcbin.
+func (wb *Workbook) SetOpaqueFormula(c cell.Coord, text string, cached cell.CellValue) error {
+	cell.AssertStoredValid(cached)
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
+		return err
+	}
+	c = wb.mergeAnchorLocked(c)
+	if wb.isGhostLocked(c) {
+		return ErrSpillProtected
+	}
+	pre := wb.beginCellEditLocked(c)
+	if err := wb.setOpaqueFormulaLocked(c, text, cached); err != nil {
+		return err
+	}
+	wb.commitCellEditLocked("SetOpaqueFormula", []cell.Coord{c}, pre)
+	return nil
+}
+
+func (wb *Workbook) setOpaqueFormulaLocked(c cell.Coord, text string, cached cell.CellValue) error {
+	if _, ok := wb.spills[c]; ok {
+		wb.markAllDirtyLocked()
+		wb.clearSpillLocked(c)
+	}
+	if _, ok := wb.arrayRects[c]; ok {
+		wb.markAllDirtyLocked()
 		wb.clearArrayRectsLocked(c)
 	}
 	id, ok := wb.in.TryIntern(text)
 	if !ok {
 		return fmt.Errorf("engine: string interner ceiling exceeded")
 	}
-	wb.programs[progKey{id: id, sheet: c.Sheet()}] = prog
-	wb.formulas[c] = id
-	wb.invalidateGraphLocked()
-	wb.tileForWrite(c).Set(c.Row(), c.Col(), cell.NewEmpty())
+	if _, had := wb.formulas[c]; had {
+		delete(wb.formulas, c)
+		wb.invalidateGraphLocked()
+	}
+	delete(wb.richText, c)
+	wb.opaqueFormulas[c] = id
+	wb.markCellDirtyLocked(c)
+	cached = wb.applyPrecisionLocked(c, normalizeStored(cached))
+	wb.tileForWrite(c).Set(c.Row(), c.Col(), cached)
+	wb.syncSegmentCellLocked(c, cached)
 	return nil
+}
+
+// SetCellRichText stores the raw rich-text run XML (the inner content of an
+// OOXML <si> or <is> element) for a string cell. Overwriting the cell clears
+// it. An empty raw value removes the metadata.
+func (wb *Workbook) SetCellRichText(c cell.Coord, raw []byte) error {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
+		return err
+	}
+	c = wb.mergeAnchorLocked(c)
+	pre := wb.beginCellEditLocked(c)
+	if len(raw) == 0 {
+		delete(wb.richText, c)
+	} else {
+		wb.richText[c] = append([]byte(nil), raw...)
+	}
+	wb.commitCellEditLocked("SetCellRichText", []cell.Coord{c}, pre)
+	return nil
+}
+
+// CellRichText returns the preserved rich-text run XML for a cell, if any.
+func (wb *Workbook) CellRichText(c cell.Coord) []byte {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	raw := wb.richText[c]
+	if len(raw) == 0 {
+		return nil
+	}
+	return append([]byte(nil), raw...)
 }
 
 // callableNameLocked reports whether name is defined somewhere in the
@@ -454,9 +746,10 @@ func (wb *Workbook) SetArrayFormula(c cell.Coord, text string, rows, cols int) e
 	}
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
-	if err := wb.checkSheet(c); err != nil {
+	if err := wb.checkSheetEditableLocked(c.Sheet()); err != nil {
 		return err
 	}
+	c = wb.mergeAnchorLocked(c)
 	if wb.isGhostLocked(c) {
 		return ErrSpillProtected
 	}
@@ -465,9 +758,48 @@ func (wb *Workbook) SetArrayFormula(c cell.Coord, text string, rows, cols int) e
 	if r2 >= int64(cell.MaxRows) || c2 >= int64(cell.MaxCols) {
 		return fmt.Errorf("engine: array formula footprint out of bounds")
 	}
-	if _, ok := wb.arrayRects[c]; ok {
-		wb.clearArrayRectsLocked(c)
+	rowInput, colInput, isTable, err := parseTableFormula(text, c.Sheet(), wb.sheetResolverLocked())
+	if err != nil {
+		return err
 	}
+	if isTable {
+		if c.Row() < 1 || c.Col() < 1 {
+			return fmt.Errorf("engine: data table needs space for its formula and margins")
+		}
+		formulaCoord := c
+		switch {
+		case rowInput != nil && colInput != nil:
+			formulaCoord = cell.MakeCoord(c.Sheet(), c.Row()-1, c.Col()-1)
+		case rowInput != nil:
+			formulaCoord = cell.MakeCoord(c.Sheet(), c.Row(), c.Col()-1)
+		default:
+			formulaCoord = cell.MakeCoord(c.Sheet(), c.Row()-1, c.Col())
+		}
+		dt := DataTable{
+			Formula: formulaCoord,
+			R1:      c.Row(), C1: c.Col(),
+			R2: uint32(r2), C2: uint32(c2),
+		}
+		if rowInput != nil {
+			dt.HasRowInput, dt.RowInput = true, *rowInput
+		}
+		if colInput != nil {
+			dt.HasColInput, dt.ColInput = true, *colInput
+		}
+		if err := wb.validateDataTableLocked(dt); err != nil {
+			return err
+		}
+		pre := wb.beginFullEditLocked()
+		if err := wb.setDataTableLocked(dt); err != nil {
+			if pre != nil {
+				wb.restoreStateLocked(pre)
+			}
+			return err
+		}
+		wb.commitFullEditLocked("SetArrayFormula", pre)
+		return nil
+	}
+	pre := wb.beginCellEditLocked(c)
 	if err := wb.setFormulaLocked(c, text); err != nil {
 		return err
 	}
@@ -476,6 +808,8 @@ func (wb *Workbook) SetArrayFormula(c cell.Coord, text string, rows, cols int) e
 		R1:    c.Row(), C1: c.Col(),
 		R2: uint32(r2), C2: uint32(c2),
 	}
+	wb.markAllDirtyLocked()
+	wb.commitCellEditLocked("SetArrayFormula", []cell.Coord{c}, pre)
 	return nil
 }
 
@@ -484,10 +818,12 @@ func (wb *Workbook) Clear(c cell.Coord) error {
 	return wb.SetValue(c, cell.NewEmpty())
 }
 
-// Get returns the live value of a cell.
+// Get returns the live value of a cell. In automatic calculation modes, a
+// pending dirty recalculation runs first.
 func (wb *Workbook) Get(c cell.Coord) cell.CellValue {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	wb.maybeAutoCalcLocked()
 	return wb.cellLocked(c)
 }
 
@@ -495,21 +831,26 @@ func (wb *Workbook) Get(c cell.Coord) cell.CellValue {
 func (wb *Workbook) FormulaText(c cell.Coord) (string, bool) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
-	id, ok := wb.formulas[c]
-	if !ok {
-		return "", false
+	if id, ok := wb.formulas[c]; ok {
+		return wb.in.Get(id), true
 	}
-	return wb.in.Get(id), true
+	if id, ok := wb.opaqueFormulas[c]; ok {
+		return wb.in.Get(id), true
+	}
+	return "", false
 }
 
-// PublishSnapshot refreshes and returns the immutable snapshot.
+// PublishSnapshot refreshes and returns the immutable snapshot. In automatic
+// calculation modes, a pending dirty recalculation runs first.
 func (wb *Workbook) PublishSnapshot() *Snapshot {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	wb.maybeAutoCalcLocked()
 	return wb.publishLocked()
 }
 
 func (wb *Workbook) publishLocked() *Snapshot {
+	wb.writeTile = nil
 	tiles := make(map[storage.TileKey]*storage.Tile, len(wb.tiles))
 	for k, t := range wb.tiles {
 		tiles[k] = t
@@ -518,6 +859,14 @@ func (wb *Workbook) publishLocked() *Snapshot {
 	formulas := make(map[cell.Coord]uint32, len(wb.formulas))
 	for k, v := range wb.formulas {
 		formulas[k] = v
+	}
+	opaque := make(map[cell.Coord]uint32, len(wb.opaqueFormulas))
+	for k, v := range wb.opaqueFormulas {
+		opaque[k] = v
+	}
+	rich := make(map[cell.Coord][]byte, len(wb.richText))
+	for k, v := range wb.richText {
+		rich[k] = append([]byte(nil), v...)
 	}
 	cellStyles := make(map[cell.Coord]uint32, len(wb.cellStyles))
 	for k, v := range wb.cellStyles {
@@ -531,6 +880,10 @@ func (wb *Workbook) publishLocked() *Snapshot {
 	for k, rec := range wb.spills {
 		spills[k] = rec.rect
 	}
+	blockers := make(map[cell.Coord]cell.Coord, len(wb.spillBlockers))
+	for k, v := range wb.spillBlockers {
+		blockers[k] = v
+	}
 	arrayRefs := make(map[cell.Coord]formula.RangeRect, len(wb.arrayRects)+len(spills))
 	for k, r := range wb.arrayRects {
 		arrayRefs[k] = r
@@ -540,23 +893,47 @@ func (wb *Workbook) publishLocked() *Snapshot {
 			arrayRefs[k] = r
 		}
 	}
+	dataTables := make(map[cell.Coord]DataTable, len(wb.dataTables))
+	for k, v := range wb.dataTables {
+		dataTables[k] = v
+	}
+	var segments map[storage.ColumnKey][]*storage.ColumnSegment
+	if len(wb.segments) > 0 {
+		segments = make(map[storage.ColumnKey][]*storage.ColumnSegment, len(wb.segments))
+		for k, list := range wb.segments {
+			cp := append([]*storage.ColumnSegment(nil), list...)
+			segments[k] = cp
+			for _, seg := range cp {
+				wb.segShared[seg] = true
+			}
+		}
+	}
 	s := &Snapshot{
-		Tiles:        tiles,
-		Formulas:     formulas,
-		CellStyles:   cellStyles,
-		SheetMeta:    sheetMeta,
-		Sheets:       append([]Sheet(nil), wb.sheets...),
-		Names:        wb.namesListLocked(),
-		Tables:       wb.tablesListLocked(),
-		Date1904:     wb.date1904,
-		StylesXML:    wb.stylesXML,
-		StyleFormats: append([]string(nil), wb.styleFormats...),
-		Spills:       spills,
-		ArrayRefs:    arrayRefs,
-		Iterative:    wb.iterate,
-		IterateCount: wb.iterateCount,
-		IterateDelta: wb.iterateDelta,
-		In:           wb.in,
+		Tiles:                tiles,
+		Formulas:             formulas,
+		OpaqueFormulas:       opaque,
+		RichText:             rich,
+		CellStyles:           cellStyles,
+		SheetMeta:            sheetMeta,
+		Sheets:               append([]Sheet(nil), wb.sheets...),
+		Names:                wb.namesListLocked(),
+		Tables:               wb.tablesListLocked(),
+		Date1904:             wb.date1904,
+		StylesXML:            wb.stylesXML,
+		StyleFormats:         append([]string(nil), wb.styleFormats...),
+		Spills:               spills,
+		SpillBlockers:        blockers,
+		ArrayRefs:            arrayRefs,
+		ColumnSegments:       segments,
+		DataTables:           dataTables,
+		Iterative:            wb.iterate,
+		IterateCount:         wb.iterateCount,
+		IterateDelta:         wb.iterateDelta,
+		PrecisionAsDisplayed: wb.precisionAsDisplayed,
+		StructureProtected:   wb.structureProtected,
+		FilePath:             wb.fileName,
+		Extras:               wb.extras.clone(),
+		In:                   wb.in,
 	}
 	wb.snaps = append(wb.snaps, weak.Make(s))
 	wb.snap.Store(s)
@@ -602,22 +979,36 @@ func (wb *Workbook) cellLocked(c cell.Coord) cell.CellValue {
 }
 
 // tileForWrite returns a tile that is safe to mutate: if the tile is shared
-// with a published snapshot, it is cloned first (copy-on-write).
+// with a published snapshot, it is cloned first (copy-on-write). The last
+// writable tile is cached because writes cluster within 64x64 tiles.
 func (wb *Workbook) tileForWrite(c cell.Coord) *storage.Tile {
 	key := storage.MakeTileKey(c.Sheet(), c.Row(), c.Col())
+	if wb.writeTile != nil && wb.writeTileKey == key && wb.writeTileGen == wb.tileGen {
+		return wb.writeTile
+	}
 	t := wb.tiles[key]
 	if t == nil {
 		t = &storage.Tile{}
 		wb.tiles[key] = t
-		return t
-	}
-	if wb.shared[key] {
+		wb.tileGen++
+	} else if wb.shared[key] {
 		clone := *t
 		wb.tiles[key] = &clone
 		delete(wb.shared, key)
-		return &clone
+		t = &clone
+		wb.tileGen++
 	}
+	wb.writeTileKey = key
+	wb.writeTile = t
+	wb.writeTileGen = wb.tileGen
 	return t
+}
+
+// replaceTilesLocked swaps the tile map and invalidates tile caches.
+func (wb *Workbook) replaceTilesLocked(m map[storage.TileKey]*storage.Tile) {
+	wb.tiles = m
+	wb.tileGen++
+	wb.writeTile = nil
 }
 
 // sortedFormulaCells returns formula cells in deterministic order.

@@ -1,7 +1,7 @@
 package formula
 
 import (
-	"fmt"
+	"math"
 	"strings"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
@@ -47,6 +47,7 @@ type Parser struct {
 	lex   *Lexer
 	tok   Token
 	depth int
+	sheet uint16
 }
 
 // Parse parses a formula string (an optional leading '=' is allowed).
@@ -61,7 +62,7 @@ func ParseWithSheets(src string, sheet uint16, sheets SheetResolver) (Node, erro
 	if err != nil {
 		return nil, err
 	}
-	p := &Parser{lex: lex}
+	p := &Parser{lex: lex, sheet: sheet}
 	if err := p.advance(); err != nil {
 		return nil, err
 	}
@@ -70,7 +71,7 @@ func ParseWithSheets(src string, sheet uint16, sheets SheetResolver) (Node, erro
 		return nil, err
 	}
 	if p.tok.Kind != TokEOF {
-		return nil, fmt.Errorf("formula: unexpected token %q at %d", p.tok.Text, p.tok.Pos)
+		return nil, p.errAt(p.tok.Pos, "unexpected token %q", p.tok.Text)
 	}
 	return n, nil
 }
@@ -84,11 +85,15 @@ func (p *Parser) advance() error {
 	return nil
 }
 
+func (p *Parser) errAt(pos int, format string, args ...any) error {
+	return newParseError(p.lex.fullSrc, p.lex.offset+pos, format, args...)
+}
+
 func (p *Parser) parseExpr(minBP int) (Node, error) {
 	p.depth++
 	defer func() { p.depth-- }()
 	if p.depth > MaxNestingDepth {
-		return nil, fmt.Errorf("formula: nesting depth exceeds %d", MaxNestingDepth)
+		return nil, p.errAt(p.tok.Pos, "nesting depth exceeds %d", MaxNestingDepth)
 	}
 
 	left, err := p.parsePrefix()
@@ -147,10 +152,17 @@ func (p *Parser) parseExpr(minBP int) (Node, error) {
 		}
 
 		if op == TokColon {
+			if whole, err := p.wholeRange(left, right, pos); whole != nil || err != nil {
+				if err != nil {
+					return nil, err
+				}
+				left = whole
+				continue
+			}
 			ln, ok1 := left.(*RefNode)
 			rn, ok2 := right.(*RefNode)
 			if !ok1 || !ok2 {
-				return nil, fmt.Errorf("formula: ':' requires two cell references at %d", pos)
+				return nil, p.errAt(pos, "':' requires two cell references")
 			}
 			// A sheet qualifier on either endpoint applies to the whole range.
 			if ln.Coord.Sheet() != rn.Coord.Sheet() {
@@ -168,6 +180,126 @@ func (p *Parser) parseExpr(minBP int) (Node, error) {
 	}
 }
 
+type wholeEndpoint struct {
+	sheet int
+	col   uint32
+	row   uint32
+	isCol bool
+	isRow bool
+}
+
+func allColumnLetters(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+			return false
+		}
+	}
+	return true
+}
+
+func parseWholeEndpoint(n Node) (wholeEndpoint, bool) {
+	switch v := n.(type) {
+	case *NumberNode:
+		if v.Sheet < -1 || math.Trunc(v.Value) != v.Value || v.Value < 1 || v.Value > float64(cell.MaxRows) {
+			return wholeEndpoint{}, false
+		}
+		return wholeEndpoint{sheet: v.Sheet, row: uint32(v.Value) - 1, isRow: true}, true
+	case *NameNode:
+		s := strings.TrimSpace(v.Name)
+		sheet := v.Sheet
+		if strings.HasPrefix(s, "$") {
+			s = s[1:]
+			if s == "" {
+				return wholeEndpoint{}, false
+			}
+			if n, ok := parseWholeRowDigits(s); ok {
+				return wholeEndpoint{sheet: sheet, row: n - 1, isRow: true}, true
+			}
+			if !allColumnLetters(s) {
+				return wholeEndpoint{}, false
+			}
+			col, ok := cell.ColumnIndex(s)
+			if !ok {
+				return wholeEndpoint{}, false
+			}
+			return wholeEndpoint{sheet: sheet, col: col, isCol: true}, true
+		}
+		if n, ok := parseWholeRowDigits(s); ok {
+			return wholeEndpoint{sheet: sheet, row: n - 1, isRow: true}, true
+		}
+		if !allColumnLetters(s) {
+			return wholeEndpoint{}, false
+		}
+		col, ok := cell.ColumnIndex(s)
+		if !ok {
+			return wholeEndpoint{}, false
+		}
+		return wholeEndpoint{sheet: sheet, col: col, isCol: true}, true
+	}
+	return wholeEndpoint{}, false
+}
+
+func parseWholeRowDigits(s string) (uint32, bool) {
+	if s == "" {
+		return 0, false
+	}
+	n := uint32(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + uint32(c-'0')
+		if n > cell.MaxRows {
+			return 0, false
+		}
+	}
+	if n < 1 {
+		return 0, false
+	}
+	return n, true
+}
+
+// wholeRange recognizes whole-column (A:C) and whole-row (1:3) ranges from the
+// parsed endpoint nodes. It returns nil, nil when the endpoints are not whole
+// axis references.
+func (p *Parser) wholeRange(left, right Node, pos int) (*RangeNode, error) {
+	le, lok := parseWholeEndpoint(left)
+	re, rok := parseWholeEndpoint(right)
+	if !lok || !rok {
+		return nil, nil
+	}
+	if le.isCol != re.isCol || le.isRow != re.isRow {
+		return nil, p.errAt(pos, "':' requires two cell references or matching whole row/column references")
+	}
+	if le.sheet >= 0 && re.sheet >= 0 && le.sheet != re.sheet {
+		return nil, p.errAt(pos, "3D range across sheets is not supported")
+	}
+	sheet := int(p.sheet)
+	if le.sheet >= 0 {
+		sheet = le.sheet
+	} else if re.sheet >= 0 {
+		sheet = re.sheet
+	}
+	if le.isCol {
+		return &RangeNode{
+			From:        cell.MakeCoord(uint16(sheet), 0, le.col),
+			To:          cell.MakeCoord(uint16(sheet), cell.MaxRows-1, re.col),
+			WholeColumn: true,
+		}, nil
+	}
+	return &RangeNode{
+		From:     cell.MakeCoord(uint16(sheet), le.row, 0),
+		To:       cell.MakeCoord(uint16(sheet), re.row, cell.MaxCols-1),
+		WholeRow: true,
+	}, nil
+}
+
+// parsePrefix parses a prefix/primary expression.
 func (p *Parser) parsePrefix() (Node, error) {
 	tok := p.tok
 	switch tok.Kind {
@@ -175,7 +307,11 @@ func (p *Parser) parsePrefix() (Node, error) {
 		if err := p.advance(); err != nil {
 			return nil, err
 		}
-		return &NumberNode{Value: tok.Num}, nil
+		sheet := -1
+		if tok.HasSheet {
+			sheet = int(tok.Sheet)
+		}
+		return &NumberNode{Value: tok.Num, Sheet: sheet}, nil
 	case TokString:
 		if err := p.advance(); err != nil {
 			return nil, err
@@ -200,7 +336,11 @@ func (p *Parser) parsePrefix() (Node, error) {
 		if err := p.advance(); err != nil {
 			return nil, err
 		}
-		return parseStructRef(tok.Text)
+		n, err := parseStructRef(tok.Text)
+		if err != nil {
+			return nil, p.errAt(tok.Pos, "%s", strings.TrimPrefix(err.Error(), "formula: "))
+		}
+		return n, nil
 	case TokIdent:
 		return p.parseCallOrName()
 	case TokLParen:
@@ -211,8 +351,26 @@ func (p *Parser) parsePrefix() (Node, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.tok.Kind == TokComma {
+			areas := []Node{n}
+			for p.tok.Kind == TokComma {
+				commaPos := p.tok.Pos
+				if err := p.advance(); err != nil {
+					return nil, err
+				}
+				if p.tok.Kind == TokRParen {
+					return nil, p.errAt(commaPos, "missing reference in union")
+				}
+				area, err := p.parseExpr(0)
+				if err != nil {
+					return nil, err
+				}
+				areas = append(areas, area)
+			}
+			n = &UnionNode{Areas: areas}
+		}
 		if p.tok.Kind != TokRParen {
-			return nil, fmt.Errorf("formula: expected ')' at %d", p.tok.Pos)
+			return nil, p.errAt(p.tok.Pos, "expected ')'")
 		}
 		if err := p.advance(); err != nil {
 			return nil, err
@@ -240,7 +398,7 @@ func (p *Parser) parsePrefix() (Node, error) {
 		}
 		return &ImplicitNode{X: x}, nil
 	}
-	return nil, fmt.Errorf("formula: unexpected token %q at %d", tok.Text, tok.Pos)
+	return nil, p.errAt(tok.Pos, "unexpected token %q", tok.Text)
 }
 
 // parseArray parses an array constant such as {1,2;3,4}. Rows are separated by
@@ -251,7 +409,7 @@ func (p *Parser) parseArray() (Node, error) {
 	}
 	arr := &ArrayNode{Cols: -1}
 	if p.tok.Kind == TokRBrace {
-		return nil, fmt.Errorf("formula: empty array constant at %d", p.tok.Pos)
+		return nil, p.errAt(p.tok.Pos, "empty array constant")
 	}
 	for {
 		rowLen := 0
@@ -272,7 +430,7 @@ func (p *Parser) parseArray() (Node, error) {
 		if arr.Cols < 0 {
 			arr.Cols = rowLen
 		} else if rowLen != arr.Cols {
-			return nil, fmt.Errorf("formula: ragged array constant at %d", p.tok.Pos)
+			return nil, p.errAt(p.tok.Pos, "ragged array constant")
 		}
 		arr.Rows++
 		if p.tok.Kind == TokSemi {
@@ -280,14 +438,14 @@ func (p *Parser) parseArray() (Node, error) {
 				return nil, err
 			}
 			if p.tok.Kind == TokRBrace {
-				return nil, fmt.Errorf("formula: trailing ';' in array constant at %d", p.tok.Pos)
+				return nil, p.errAt(p.tok.Pos, "trailing ';' in array constant")
 			}
 			continue
 		}
 		break
 	}
 	if p.tok.Kind != TokRBrace {
-		return nil, fmt.Errorf("formula: expected '}' at %d", p.tok.Pos)
+		return nil, p.errAt(p.tok.Pos, "expected '}'")
 	}
 	if err := p.advance(); err != nil {
 		return nil, err
@@ -312,7 +470,7 @@ func (p *Parser) parseCallOrName() (Node, error) {
 		return &NameNode{Name: name, Sheet: sheet}, nil
 	}
 	if sheet >= 0 {
-		return nil, fmt.Errorf("formula: sheet-qualified function calls are not supported at %d", pos)
+		return nil, p.errAt(pos, "sheet-qualified function calls are not supported")
 	}
 	if err := p.advance(); err != nil {
 		return nil, err
@@ -385,7 +543,7 @@ func (p *Parser) parseArgs(allowOptionalParams bool) ([]Node, error) {
 			}
 			return args, nil
 		default:
-			return nil, fmt.Errorf("formula: expected ',' or ')' at %d", p.tok.Pos)
+			return nil, p.errAt(p.tok.Pos, "expected ',' or ')'")
 		}
 	}
 }

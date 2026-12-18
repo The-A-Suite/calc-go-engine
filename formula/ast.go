@@ -5,8 +5,13 @@ import "github.com/The-A-Suite/calc-go-engine/cell"
 // Node is a formula AST node.
 type Node interface{ isNode() }
 
-// NumberNode is a numeric literal.
-type NumberNode struct{ Value float64 }
+// NumberNode is a numeric literal. Sheet is -1 for ordinary literals and the
+// resolved sheet index when the number is a sheet-qualified whole-row label
+// (for example Sheet2!1:1).
+type NumberNode struct {
+	Value float64
+	Sheet int
+}
 
 // StringNode is a text literal.
 type StringNode struct{ Value string }
@@ -24,8 +29,16 @@ type RefNode struct {
 	ExplicitSheet bool
 }
 
-// RangeNode is a rectangular A1:B2 reference.
-type RangeNode struct{ From, To cell.Coord }
+// RangeNode is a rectangular A1:B2 reference. WholeColumn marks column-only
+// ranges such as A:C; WholeRow marks row-only ranges such as 1:3.
+type RangeNode struct {
+	From, To    cell.Coord
+	WholeColumn bool
+	WholeRow    bool
+}
+
+// UnionNode is a parenthesized multi-area reference such as (A1:A2,B1:B2).
+type UnionNode struct{ Areas []Node }
 
 // NameNode is a bare defined name. Sheet is -1 for an unqualified name (which
 // resolves against the current sheet) or an explicit sheet index.
@@ -97,6 +110,7 @@ func (*BoolNode) isNode()          {}
 func (*ErrorNode) isNode()         {}
 func (*RefNode) isNode()           {}
 func (*RangeNode) isNode()         {}
+func (*UnionNode) isNode()         {}
 func (*NameNode) isNode()          {}
 func (*StructRefNode) isNode()     {}
 func (*ArrayNode) isNode()         {}

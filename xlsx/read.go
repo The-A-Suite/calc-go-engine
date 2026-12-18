@@ -19,6 +19,9 @@ type xmlWorkbook struct {
 	WorkbookPr struct {
 		Date1904 string `xml:"date1904,attr"`
 	} `xml:"workbookPr"`
+	WorkbookProtection struct {
+		LockStructure string `xml:"lockStructure,attr"`
+	} `xml:"workbookProtection"`
 	Sheets struct {
 		Sheet []xmlSheetRef `xml:"sheet"`
 	} `xml:"sheets"`
@@ -26,9 +29,10 @@ type xmlWorkbook struct {
 		Name []xmlDefinedName `xml:"definedName"`
 	} `xml:"definedNames"`
 	CalcPr struct {
-		Iterate      string `xml:"iterate,attr"`
-		IterateCount string `xml:"iterateCount,attr"`
-		IterateDelta string `xml:"iterateDelta,attr"`
+		Iterate              string `xml:"iterate,attr"`
+		IterateCount         string `xml:"iterateCount,attr"`
+		IterateDelta         string `xml:"iterateDelta,attr"`
+		PrecisionAsDisplayed string `xml:"precisionAsDisplayed,attr"`
 	} `xml:"calcPr"`
 }
 
@@ -41,14 +45,16 @@ type xmlDefinedName struct {
 type xmlSheetRef struct {
 	Name    string `xml:"name,attr"`
 	SheetID string `xml:"sheetId,attr"`
+	State   string `xml:"state,attr"`
 	RID     string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 }
 
 type xmlRelationships struct {
 	Relationships []struct {
-		ID     string `xml:"Id,attr"`
-		Type   string `xml:"Type,attr"`
-		Target string `xml:"Target,attr"`
+		ID         string `xml:"Id,attr"`
+		Type       string `xml:"Type,attr"`
+		Target     string `xml:"Target,attr"`
+		TargetMode string `xml:"TargetMode,attr"`
 	} `xml:"Relationship"`
 }
 
@@ -61,6 +67,7 @@ type xmlRichText struct {
 	R []struct {
 		T []string `xml:"t"`
 	} `xml:"r"`
+	InnerXML string `xml:",innerxml"`
 }
 
 func (rt xmlRichText) text() string {
@@ -76,20 +83,20 @@ func (rt xmlRichText) text() string {
 	return b.String()
 }
 
-type xmlWorksheet struct {
-	SheetViews struct {
-		View []xmlSheetView `xml:"sheetView"`
-	} `xml:"sheetViews"`
-	Cols struct {
-		Col []xmlCol `xml:"col"`
-	} `xml:"cols"`
-	Rows       []xmlRow `xml:"sheetData>row"`
-	MergeCells struct {
-		Merge []xmlMergeCell `xml:"mergeCell"`
-	} `xml:"mergeCells"`
-	TableParts struct {
-		TablePart []xmlTablePart `xml:"tablePart"`
-	} `xml:"tableParts"`
+// richInner returns the raw rich-text content model (runs, run properties,
+// phonetic runs) when the string carries formatting, or nil for plain text.
+func (rt xmlRichText) richInner() []byte {
+	if len(rt.R) == 0 && !strings.Contains(rt.InnerXML, "<rPh") {
+		return nil
+	}
+	if rt.InnerXML == "" {
+		return nil
+	}
+	return []byte(rt.InnerXML)
+}
+
+type xmlSheetProtection struct {
+	Sheet string `xml:"sheet,attr"`
 }
 
 type xmlTablePart struct {
@@ -113,10 +120,6 @@ type xmlTableColumn struct {
 	Name string `xml:"name,attr"`
 }
 
-type xmlSheetView struct {
-	Pane *xmlPane `xml:"pane"`
-}
-
 type xmlPane struct {
 	XSplit uint32 `xml:"xSplit,attr"`
 	YSplit uint32 `xml:"ySplit,attr"`
@@ -124,9 +127,10 @@ type xmlPane struct {
 }
 
 type xmlCol struct {
-	Min   uint32  `xml:"min,attr"`
-	Max   uint32  `xml:"max,attr"`
-	Width float64 `xml:"width,attr"`
+	Min    uint32  `xml:"min,attr"`
+	Max    uint32  `xml:"max,attr"`
+	Width  float64 `xml:"width,attr"`
+	Hidden bool    `xml:"hidden,attr"`
 }
 
 type xmlMergeCell struct {
@@ -134,10 +138,10 @@ type xmlMergeCell struct {
 }
 
 type xmlRow struct {
-	R            uint32    `xml:"r,attr"`
-	HT           float64   `xml:"ht,attr"`
-	CustomHeight bool      `xml:"customHeight,attr"`
-	Cells        []xmlCell `xml:"c"`
+	R            uint32  `xml:"r,attr"`
+	HT           float64 `xml:"ht,attr"`
+	CustomHeight bool    `xml:"customHeight,attr"`
+	Hidden       bool    `xml:"hidden,attr"`
 }
 
 type xmlCell struct {
@@ -312,7 +316,12 @@ func Open(path string) (*engine.Workbook, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Read(f, info.Size())
+	wb, err := Read(f, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	wb.SetFileName(path)
+	return wb, nil
 }
 
 // Read parses an .xlsx archive into a new workbook.
@@ -352,6 +361,7 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 	}
 
 	var shared []string
+	var sharedRich []string
 	if _, ok := files["xl/sharedStrings.xml"]; ok {
 		sstData, err := readPart(files, "xl/sharedStrings.xml")
 		if err != nil {
@@ -362,8 +372,12 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 			return nil, fmt.Errorf("xlsx: parse sharedStrings.xml: %w", err)
 		}
 		shared = make([]string, len(sst.SI))
+		sharedRich = make([]string, len(sst.SI))
 		for i, si := range sst.SI {
-			shared[i] = si.text()
+			shared[i] = decodeOOXMLText(si.text())
+			if inner := si.richInner(); len(inner) > 0 {
+				sharedRich[i] = string(inner)
+			}
 		}
 	}
 	var dynamicMeta map[int]bool
@@ -374,6 +388,7 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 	}
 
 	wb := engine.NewBlank()
+	wb.SetUndoEnabled(false)
 	if v := strings.TrimSpace(wbDoc.WorkbookPr.Date1904); v == "1" || strings.EqualFold(v, "true") {
 		wb.SetDate1904(true)
 	}
@@ -392,6 +407,9 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 		}
 		wb.SetIterative(true, count, delta)
 	}
+	if v := strings.TrimSpace(wbDoc.CalcPr.PrecisionAsDisplayed); v == "1" || strings.EqualFold(v, "true") {
+		wb.SetPrecisionAsDisplayed(true)
+	}
 	if _, ok := files["xl/styles.xml"]; ok {
 		xmlStyles, err := readPart(files, "xl/styles.xml")
 		if err != nil {
@@ -400,6 +418,7 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 		wb.SetStyles(xmlStyles, styleFormats(xmlStyles))
 	}
 	sheetPaths := make([]string, 0, len(wbDoc.Sheets.Sheet))
+	visibilities := make([]engine.SheetVisibility, 0, len(wbDoc.Sheets.Sheet))
 	for _, s := range wbDoc.Sheets.Sheet {
 		if _, err := wb.AddSheet(s.Name); err != nil {
 			return nil, err
@@ -409,20 +428,52 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 			return nil, fmt.Errorf("xlsx: sheet %q has no relationship", s.Name)
 		}
 		sheetPaths = append(sheetPaths, target)
+		switch strings.ToLower(strings.TrimSpace(s.State)) {
+		case "hidden":
+			visibilities = append(visibilities, engine.SheetHidden)
+		case "veryhidden":
+			visibilities = append(visibilities, engine.SheetVeryHidden)
+		default:
+			visibilities = append(visibilities, engine.SheetVisible)
+		}
+	}
+	for i, vis := range visibilities {
+		if vis == engine.SheetVisible {
+			continue
+		}
+		if err := wb.SetSheetVisibility(uint16(i), vis); err != nil {
+			return nil, fmt.Errorf("xlsx: sheet %q visibility: %w", wbDoc.Sheets.Sheet[i].Name, err)
+		}
 	}
 
+	var sheetElements map[uint16][]string
 	for i, sheetPath := range sheetPaths {
 		data, err := readPart(files, sheetPath)
 		if err != nil {
 			return nil, fmt.Errorf("xlsx: sheet %q: %w", wbDoc.Sheets.Sheet[i].Name, err)
 		}
-		if err := loadSheet(wb, uint16(i), data, shared, dynamicMeta); err != nil {
+		tableParts, err := loadSheet(wb, uint16(i), data, shared, sharedRich, dynamicMeta)
+		if err != nil {
 			return nil, fmt.Errorf("xlsx: sheet %q: %w", wbDoc.Sheets.Sheet[i].Name, err)
 		}
-		if err := loadSheetTables(wb, uint16(i), sheetPath, data, files); err != nil {
-			return nil, fmt.Errorf("xlsx: sheet %q: %w", wbDoc.Sheets.Sheet[i].Name, err)
+		if len(tableParts) > 0 {
+			if err := loadSheetTables(wb, uint16(i), sheetPath, tableParts, files); err != nil {
+				return nil, fmt.Errorf("xlsx: sheet %q: %w", wbDoc.Sheets.Sheet[i].Name, err)
+			}
+		}
+		if children := extractUnknownChildren(data, handledSheetChildNames); len(children) > 0 {
+			if sheetElements == nil {
+				sheetElements = make(map[uint16][]string)
+			}
+			list := make([]string, 0, len(children))
+			for _, ch := range children {
+				list = append(list, ch.Raw)
+			}
+			sheetElements[uint16(i)] = list
 		}
 	}
+
+	wb.SetPackageExtras(collectPackageExtras(zr, files, wbData, sheetPaths, sheetElements))
 
 	// Defined names are loaded after the sheets and tables exist so qualified
 	// references resolve. Bodies the engine cannot compile (LAMBDA, …) are
@@ -439,197 +490,466 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 		_ = wb.SetName(engine.DefinedName{
 			Name:    n.Name,
 			Sheet:   sheet,
-			Formula: strings.TrimSpace(n.Text),
+			Formula: strings.TrimSpace(decodeOOXMLText(n.Text)),
 		})
 	}
+	if v := strings.TrimSpace(wbDoc.WorkbookProtection.LockStructure); v == "1" || strings.EqualFold(v, "true") {
+		wb.SetWorkbookStructureProtected(true)
+	}
+	wb.SetUndoEnabled(true)
 	return wb, nil
 }
 
-func loadSheet(wb *engine.Workbook, sheet uint16, data []byte, shared []string, dynamicMeta map[int]bool) error {
-	var doc xmlWorksheet
-	if err := xml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("parse worksheet: %w", err)
+type xmlContentTypes struct {
+	Defaults []struct {
+		Extension   string `xml:"Extension,attr"`
+		ContentType string `xml:"ContentType,attr"`
+	} `xml:"Default"`
+	Overrides []struct {
+		PartName    string `xml:"PartName,attr"`
+		ContentType string `xml:"ContentType,attr"`
+	} `xml:"Override"`
+}
+
+var handledSheetChildNames = map[string]bool{
+	"sheetViews": true, "cols": true, "sheetData": true, "mergeCells": true,
+	"tableParts": true, "dimension": true, "sheetProtection": true,
+}
+
+var handledWorkbookChildNames = map[string]bool{
+	"sheets": true, "definedNames": true, "calcPr": true, "workbookPr": true,
+	"workbookProtection": true,
+}
+
+// collectPackageExtras gathers unrecognized ZIP parts, content types,
+// relationships, and raw XML child elements for verbatim round-tripping.
+func collectPackageExtras(zr *zip.Reader, files map[string]*zip.File, wbData []byte, sheetPaths []string, sheetElements map[uint16][]string) engine.PackageExtras {
+	var extras engine.PackageExtras
+	if raw, ok := files["[Content_Types].xml"]; ok {
+		if data, err := readPart(files, raw.Name); err == nil {
+			var ct xmlContentTypes
+			if xml.Unmarshal(data, &ct) == nil {
+				for _, d := range ct.Defaults {
+					ext := strings.TrimSpace(d.Extension)
+					le := strings.ToLower(ext)
+					if le == "" || le == "rels" || le == "xml" {
+						continue
+					}
+					extras.ContentTypeDefaults = append(extras.ContentTypeDefaults, engine.ContentTypeEntry{
+						Extension: ext, ContentType: d.ContentType,
+					})
+				}
+				for _, o := range ct.Overrides {
+					part := strings.TrimSpace(o.PartName)
+					if isGeneratedPart(part) {
+						continue
+					}
+					extras.ContentTypeOverrides = append(extras.ContentTypeOverrides, engine.ContentTypeEntry{
+						PartName: part, ContentType: o.ContentType,
+					})
+				}
+			}
+		}
 	}
-	// Dynamic-array formula anchors are identified by their cell metadata
-	// (cm -> XLDAPR fDynamic). Their cached ghost values are skipped so the
-	// formula can re-spill dynamically after recalculation; legacy CSE array
-	// formulas keep their fixed footprint via SetArrayFormula.
-	dynamicAnchors := make(map[cell.Coord]bool)
-	dynamicGhosts := make(map[cell.Coord]bool)
-	if len(dynamicMeta) > 0 {
-		for _, row := range doc.Rows {
-			for _, c := range row.Cells {
-				if c.F == nil || !isArrayFormula(c.F) || strings.TrimSpace(c.Cm) == "" {
+	readRels := func(name string) ([]xmlRelEntry, bool) {
+		f, ok := files[name]
+		if !ok {
+			return nil, false
+		}
+		data, err := readPart(files, f.Name)
+		if err != nil {
+			return nil, false
+		}
+		var rels xmlRelationships
+		if err := xml.Unmarshal(data, &rels); err != nil {
+			return nil, false
+		}
+		out := make([]xmlRelEntry, 0, len(rels.Relationships))
+		for _, r := range rels.Relationships {
+			out = append(out, xmlRelEntry{ID: r.ID, Type: r.Type, Target: r.Target, TargetMode: r.TargetMode})
+		}
+		return out, true
+	}
+	if rels, ok := readRels("_rels/.rels"); ok {
+		for _, r := range rels {
+			if strings.HasSuffix(r.Type, "/officeDocument") {
+				continue
+			}
+			extras.RootRels = append(extras.RootRels, engine.PackageRel{ID: r.ID, Type: r.Type, Target: r.Target, TargetMode: r.TargetMode})
+		}
+	}
+	if rels, ok := readRels("xl/_rels/workbook.xml.rels"); ok {
+		for _, r := range rels {
+			if strings.HasSuffix(r.Type, "/worksheet") || strings.HasSuffix(r.Type, "/styles") ||
+				strings.HasSuffix(r.Type, "/sharedStrings") || strings.HasSuffix(r.Type, "/metadata") ||
+				strings.HasSuffix(r.Type, "/calcChain") {
+				continue
+			}
+			extras.WorkbookRels = append(extras.WorkbookRels, engine.PackageRel{ID: r.ID, Type: r.Type, Target: r.Target, TargetMode: r.TargetMode})
+		}
+	}
+	for i, sheetPath := range sheetPaths {
+		relsPath := pathpkg.Join(pathpkg.Dir(sheetPath), "_rels", pathpkg.Base(sheetPath)+".rels")
+		if rels, ok := readRels(relsPath); ok {
+			var keep []engine.PackageRel
+			for _, r := range rels {
+				if strings.HasSuffix(r.Type, "/table") {
 					continue
 				}
-				rec, err := strconv.Atoi(strings.TrimSpace(c.Cm))
-				if err != nil || !dynamicMeta[rec] {
-					continue
+				keep = append(keep, engine.PackageRel{ID: r.ID, Type: r.Type, Target: r.Target, TargetMode: r.TargetMode})
+			}
+			if len(keep) > 0 {
+				if extras.SheetRels == nil {
+					extras.SheetRels = make(map[uint16][]engine.PackageRel)
 				}
-				coord, ok := cell.ParseA1(c.R, sheet)
-				if !ok {
-					continue
-				}
-				rows, cols, ok := arrayRefDims(c.F.Ref, coord, sheet)
-				if !ok {
-					continue
-				}
-				dynamicAnchors[coord] = true
-				for r := 0; r < rows; r++ {
-					for cc := 0; cc < cols; cc++ {
-						gc := cell.MakeCoord(sheet, coord.Row()+uint32(r), coord.Col()+uint32(cc))
-						if gc != coord {
-							dynamicGhosts[gc] = true
+				extras.SheetRels[uint16(i)] = keep
+			}
+		}
+		if els := sheetElements[uint16(i)]; len(els) > 0 {
+			if extras.SheetElements == nil {
+				extras.SheetElements = make(map[uint16][]string)
+			}
+			extras.SheetElements[uint16(i)] = els
+		}
+	}
+	if children := extractUnknownChildren(wbData, handledWorkbookChildNames); len(children) > 0 {
+		for _, ch := range children {
+			extras.WorkbookElements = append(extras.WorkbookElements, ch.Raw)
+		}
+	}
+	skipPrefixes := []string{"xl/worksheets/_rels/", "xl/tables/", "xl/calcChain"}
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		name := f.Name
+		if isCorePart(name, sheetPaths) {
+			continue
+		}
+		if strings.HasPrefix(name, "xl/tables/") && strings.HasSuffix(name, ".xml") {
+			data, err := readPart(files, name)
+			if err == nil {
+				var xt xmlTable
+				if xml.Unmarshal(data, &xt) == nil {
+					tname := strings.TrimSpace(xt.DisplayName)
+					if tname == "" {
+						tname = strings.TrimSpace(xt.Name)
+					}
+					if tname != "" {
+						if extras.TableXML == nil {
+							extras.TableXML = make(map[string][]byte)
 						}
+						extras.TableXML[strings.ToLower(tname)] = append([]byte(nil), data...)
 					}
 				}
 			}
-		}
-	}
-	meta := engine.SheetMeta{}
-	for _, mc := range doc.MergeCells.Merge {
-		if m, ok := parseMergeRef(sheet, mc.Ref); ok {
-			meta.Merges = append(meta.Merges, m)
-		}
-	}
-	for _, col := range doc.Cols.Col {
-		if col.Width <= 0 {
 			continue
 		}
-		if col.Min == 0 {
-			col.Min = 1
-		}
-		if col.Max < col.Min {
-			col.Max = col.Min
-		}
-		for c := col.Min; c <= col.Max && c <= cell.MaxCols; c++ {
-			if meta.ColWidths == nil {
-				meta.ColWidths = make(map[uint32]float64)
+		skip := false
+		for _, p := range skipPrefixes {
+			if strings.HasPrefix(name, p) {
+				skip = true
+				break
 			}
-			meta.ColWidths[c-1] = col.Width
 		}
-	}
-	for _, view := range doc.SheetViews.View {
-		if view.Pane == nil {
+		if skip {
 			continue
 		}
-		if view.Pane.State != "frozen" && view.Pane.State != "frozenSplit" {
+		data, err := readPart(files, name)
+		if err != nil {
 			continue
 		}
-		meta.FreezeRows = view.Pane.YSplit
-		meta.FreezeCols = view.Pane.XSplit
-		break
+		if extras.Parts == nil {
+			extras.Parts = make(map[string][]byte)
+		}
+		extras.Parts[name] = append([]byte(nil), data...)
 	}
+	return extras
+}
 
-	// Shared formulas carry their text only on the master cell; collect masters
-	// first so slaves can be translated even when they precede the master.
-	type sharedMaster struct {
-		text     string
-		row, col uint32
+type xmlRelEntry struct {
+	ID         string
+	Type       string
+	Target     string
+	TargetMode string
+}
+
+func isGeneratedPart(part string) bool {
+	switch part {
+	case "/xl/workbook.xml", "/xl/styles.xml", "/xl/metadata.xml", "/xl/sharedStrings.xml", "/xl/calcChain.xml":
+		return true
 	}
-	masters := make(map[string]sharedMaster)
-	for _, row := range doc.Rows {
-		for _, c := range row.Cells {
-			if c.F == nil || !isSharedFormula(c.F) || strings.TrimSpace(c.F.Text) == "" {
-				continue
+	if strings.HasPrefix(part, "/xl/worksheets/") && strings.HasSuffix(part, ".xml") {
+		return true
+	}
+	if strings.HasPrefix(part, "/xl/tables/") && strings.HasSuffix(part, ".xml") {
+		return true
+	}
+	return false
+}
+
+func isCorePart(name string, sheetPaths []string) bool {
+	switch name {
+	case "[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels",
+		"xl/styles.xml", "xl/sharedStrings.xml", "xl/metadata.xml", "xl/calcChain.xml":
+		return true
+	}
+	for _, p := range sheetPaths {
+		if name == p {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedFormulaMaster is the anchor of a shared-formula group recovered on read.
+type sharedFormulaMaster struct {
+	text     string
+	row, col uint32
+}
+
+func loadSheet(wb *engine.Workbook, sheet uint16, data []byte, shared, sharedRich []string, dynamicMeta map[int]bool) ([]xmlTablePart, error) {
+	meta := engine.SheetMeta{}
+	dynamicAnchors := make(map[cell.Coord]bool)
+	dynamicGhosts := make(map[cell.Coord]bool)
+	masters := make(map[string]sharedFormulaMaster)
+	var tableParts []xmlTablePart
+	freezeSet := false
+
+	// First streaming pass: collect sheet metadata, shared-formula masters,
+	// dynamic-array anchors, and table part references. Cell values are skipped
+	// to keep this pass cheap while still resolving slaves that precede masters.
+	scan := sheetEvents{
+		col: func(col xmlCol) {
+			if col.Min == 0 {
+				col.Min = 1
+			}
+			if col.Max < col.Min {
+				col.Max = col.Min
+			}
+			if col.Width > 0 {
+				for c := col.Min; c <= col.Max && c <= cell.MaxCols; c++ {
+					if meta.ColWidths == nil {
+						meta.ColWidths = make(map[uint32]float64)
+					}
+					meta.ColWidths[c-1] = col.Width
+				}
+			}
+			if col.Hidden {
+				for c := col.Min; c <= col.Max && c <= cell.MaxCols; c++ {
+					if meta.HiddenCols == nil {
+						meta.HiddenCols = make(map[uint32]bool)
+					}
+					meta.HiddenCols[c-1] = true
+				}
+			}
+		},
+		pane: func(p xmlPane) {
+			if freezeSet || (p.State != "frozen" && p.State != "frozenSplit") {
+				return
+			}
+			meta.FreezeRows = p.YSplit
+			meta.FreezeCols = p.XSplit
+			freezeSet = true
+		},
+		protection: func(sp xmlSheetProtection) {
+			v := strings.TrimSpace(sp.Sheet)
+			if v == "" || v == "1" || strings.EqualFold(v, "true") {
+				meta.Protected = true
+			}
+		},
+		merge: func(mc xmlMergeCell) {
+			if m, ok := parseMergeRef(sheet, mc.Ref); ok {
+				meta.Merges = append(meta.Merges, m)
+			}
+		},
+		tablePart: func(tp xmlTablePart) {
+			tableParts = append(tableParts, tp)
+		},
+		cell: func(c xmlCell) {
+			if c.F == nil {
+				return
+			}
+			if isSharedFormula(c.F) && strings.TrimSpace(c.F.Text) != "" {
+				if coord, ok := cell.ParseA1(c.R, sheet); ok {
+					masters[c.F.SI] = sharedFormulaMaster{
+						text: decodeOOXMLText(c.F.Text),
+						row:  coord.Row(),
+						col:  coord.Col(),
+					}
+				}
+			}
+			if len(dynamicMeta) == 0 || !isArrayFormula(c.F) || strings.TrimSpace(c.Cm) == "" {
+				return
+			}
+			// Dynamic-array formula anchors are identified by their cell metadata
+			// (cm -> XLDAPR fDynamic). Their cached ghost values are skipped so the
+			// formula can re-spill dynamically after recalculation; legacy CSE array
+			// formulas keep their fixed footprint via SetArrayFormula.
+			rec, err := strconv.Atoi(strings.TrimSpace(c.Cm))
+			if err != nil || !dynamicMeta[rec] {
+				return
 			}
 			coord, ok := cell.ParseA1(c.R, sheet)
 			if !ok {
-				continue
+				return
 			}
-			masters[c.F.SI] = sharedMaster{
-				text: c.F.Text,
-				row:  coord.Row(),
-				col:  coord.Col(),
+			rows, cols, ok := arrayRefDims(c.F.Ref, coord, sheet)
+			if !ok {
+				return
 			}
-		}
+			dynamicAnchors[coord] = true
+			for r := 0; r < rows; r++ {
+				for cc := 0; cc < cols; cc++ {
+					gc := cell.MakeCoord(sheet, coord.Row()+uint32(r), coord.Col()+uint32(cc))
+					if gc != coord {
+						dynamicGhosts[gc] = true
+					}
+				}
+			}
+		},
 	}
+	if err := streamSheet(data, true, scan); err != nil {
+		return nil, fmt.Errorf("parse worksheet: %w", err)
+	}
+
 	lookup := make(sheetLookup)
 	for _, sh := range wb.Sheets() {
 		lookup[strings.ToLower(sh.Name)] = sh.ID
 	}
 
-	for rowIdx, row := range doc.Rows {
-		rowNum := row.R
-		if rowNum == 0 {
-			rowNum = uint32(rowIdx + 1)
-		}
-		if row.CustomHeight && row.HT > 0 {
-			if meta.RowHeights == nil {
-				meta.RowHeights = make(map[uint32]float64)
-			}
-			meta.RowHeights[rowNum-1] = row.HT
-		}
-		for _, c := range row.Cells {
-			if c.R == "" {
-				continue
-			}
-			coord, ok := cell.ParseA1(c.R, sheet)
-			if !ok {
-				continue
-			}
-			if dynamicGhosts[coord] {
-				continue
-			}
-			if c.S != 0 {
-				// Ignore unknown style indices rather than rejecting the file.
-				_ = wb.SetCellStyle(coord, c.S)
-			}
-			if c.F != nil {
-				text := ""
-				if strings.TrimSpace(c.F.Text) != "" {
-					text = c.F.Text
-				} else if isSharedFormula(c.F) {
-					if m, ok := masters[c.F.SI]; ok {
-						shifted, err := formula.ShiftFormula(
-							m.text, sheet, lookup,
-							int(coord.Row())-int(m.row),
-							int(coord.Col())-int(m.col),
-						)
-						if err == nil {
-							text = shifted
-						}
-					}
+	// Second streaming pass: apply row attributes and cell contents.
+	var applyErr error
+	apply := sheetEvents{
+		rowStart: func(rowNum uint32, row xmlRow) {
+			if row.CustomHeight && row.HT > 0 {
+				if meta.RowHeights == nil {
+					meta.RowHeights = make(map[uint32]float64)
 				}
-				if text != "" {
-					if isArrayFormula(c.F) {
-						if dynamicAnchors[coord] {
-							if err := wb.SetFormula(coord, text); err == nil {
-								continue
-							}
-						} else if rows, cols, ok := arrayRefDims(c.F.Ref, coord, sheet); ok {
-							if err := wb.SetArrayFormula(coord, text, rows, cols); err == nil {
-								continue
-							}
-						}
-					}
+				meta.RowHeights[rowNum-1] = row.HT
+			}
+			if row.Hidden {
+				if meta.HiddenRows == nil {
+					meta.HiddenRows = make(map[uint32]bool)
+				}
+				meta.HiddenRows[rowNum-1] = true
+			}
+		},
+		cell: func(c xmlCell) {
+			if applyErr != nil {
+				return
+			}
+			if err := applySheetCell(wb, sheet, c, shared, sharedRich, lookup, masters, dynamicAnchors, dynamicGhosts); err != nil {
+				applyErr = err
+			}
+		},
+	}
+	if err := streamSheet(data, false, apply); err != nil {
+		return nil, fmt.Errorf("parse worksheet: %w", err)
+	}
+	if applyErr != nil {
+		return nil, applyErr
+	}
+	if err := wb.SetSheetMeta(sheet, meta); err != nil {
+		return nil, err
+	}
+	return tableParts, nil
+}
+
+// applySheetCell applies one streamed cell to the workbook.
+func applySheetCell(wb *engine.Workbook, sheet uint16, c xmlCell, shared, sharedRich []string, lookup sheetLookup, masters map[string]sharedFormulaMaster, dynamicAnchors, dynamicGhosts map[cell.Coord]bool) error {
+	if c.R == "" {
+		return nil
+	}
+	coord, ok := cell.ParseA1(c.R, sheet)
+	if !ok {
+		return nil
+	}
+	if dynamicGhosts[coord] {
+		return nil
+	}
+	if c.S != 0 {
+		// Ignore unknown style indices rather than rejecting the file.
+		_ = wb.SetCellStyle(coord, c.S)
+	}
+	if c.F != nil {
+		text := ""
+		if strings.TrimSpace(c.F.Text) != "" {
+			text = decodeOOXMLText(c.F.Text)
+		} else if isSharedFormula(c.F) {
+			if m, ok := masters[c.F.SI]; ok {
+				shifted, err := formula.ShiftFormula(
+					m.text, sheet, lookup,
+					int(coord.Row())-int(m.row),
+					int(coord.Col())-int(m.col),
+				)
+				if err == nil {
+					text = shifted
+				}
+			}
+		}
+		if text != "" {
+			if isArrayFormula(c.F) {
+				if dynamicAnchors[coord] {
 					if err := wb.SetFormula(coord, text); err == nil {
-						continue
+						return nil
 					}
-					// Unsupported formula: fall through to the cached value.
+				} else if rows, cols, ok := arrayRefDims(c.F.Ref, coord, sheet); ok {
+					if err := wb.SetArrayFormula(coord, text, rows, cols); err == nil {
+						return nil
+					}
 				}
 			}
+			if err := wb.SetFormula(coord, text); err == nil {
+				return nil
+			}
+			// Unsupported formula: preserve raw formula text plus cached value
+			// as an opaque formula so saving does not lose it.
+			cached := cell.NewEmpty()
 			if v, ok := cellValueOf(wb, c, shared); ok {
-				if err := wb.SetValue(coord, v); err != nil {
-					return err
-				}
+				cached = v
+			}
+			if err := wb.SetOpaqueFormula(coord, text, cached); err == nil {
+				return nil
 			}
 		}
 	}
-	if err := wb.SetSheetMeta(sheet, meta); err != nil {
-		return err
+	if v, ok := cellValueOf(wb, c, shared); ok {
+		if err := wb.SetValue(coord, v); err != nil {
+			return err
+		}
+		if raw := richTextForCell(c, sharedRich); len(raw) > 0 {
+			if err := wb.SetCellRichText(coord, raw); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// richTextForCell returns the preserved rich-text run XML for a shared-string
+// or inline-string cell.
+func richTextForCell(c xmlCell, sharedRich []string) []byte {
+	switch c.T {
+	case "s":
+		idx, err := strconv.Atoi(strings.TrimSpace(c.V))
+		if err != nil || idx < 0 || idx >= len(sharedRich) || sharedRich[idx] == "" {
+			return nil
+		}
+		return []byte(sharedRich[idx])
+	case "inlineStr":
+		if c.IS == nil {
+			return nil
+		}
+		return c.IS.richInner()
 	}
 	return nil
 }
 
 // loadSheetTables reads <tableParts> from a worksheet, follows its
 // relationship parts, and registers each table definition with the workbook.
-func loadSheetTables(wb *engine.Workbook, sheet uint16, sheetPath string, data []byte, files map[string]*zip.File) error {
-	var doc xmlWorksheet
-	if err := xml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("parse worksheet: %w", err)
-	}
-	if len(doc.TableParts.TablePart) == 0 {
+func loadSheetTables(wb *engine.Workbook, sheet uint16, sheetPath string, tableParts []xmlTablePart, files map[string]*zip.File) error {
+	if len(tableParts) == 0 {
 		return nil
 	}
 	relsPath := pathpkg.Join(pathpkg.Dir(sheetPath), "_rels", pathpkg.Base(sheetPath)+".rels")
@@ -645,7 +965,7 @@ func loadSheetTables(wb *engine.Workbook, sheet uint16, sheetPath string, data [
 	for _, rel := range rels.Relationships {
 		targets[rel.ID] = rel.Target
 	}
-	for _, tp := range doc.TableParts.TablePart {
+	for _, tp := range tableParts {
 		target, ok := targets[tp.RID]
 		if !ok {
 			continue
@@ -827,9 +1147,9 @@ func cellValueOf(wb *engine.Workbook, c xmlCell, shared []string) (cell.CellValu
 		if c.IS == nil {
 			return cell.CellValue{}, false
 		}
-		return cell.NewString(wb.Intern(c.IS.text())), true
+		return cell.NewString(wb.Intern(decodeOOXMLText(c.IS.text()))), true
 	case "str":
-		return cell.NewString(wb.Intern(v)), true
+		return cell.NewString(wb.Intern(decodeOOXMLText(c.V))), true
 	case "b":
 		return cell.NewBool(v == "1" || strings.EqualFold(v, "true")), true
 	case "e":

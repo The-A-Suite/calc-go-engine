@@ -55,11 +55,105 @@ func DateLocaleSystem(serial float64, pattern string, loc Locale, sys DateSystem
 	if err != nil {
 		return "", err
 	}
-	toks, err := tokenizeDatePattern(sec)
+	ctx := resolveDateContext(pattern, loc)
+	if ctx.err != nil {
+		return "", ctx.err
+	}
+	toks, err := tokenizeDatePatternCtx(sec, ctx)
 	if err != nil {
 		return "", err
 	}
-	return renderDate(toks, serial, loc.withDefaults(), sys)
+	return renderDate(toks, serial, ctx, sys)
+}
+
+// dateContext carries locale/calendar flags derived from [$locale] tags in a
+// date format pattern.
+type dateContext struct {
+	locale   Locale
+	cjk      bool
+	era      bool
+	calendar Calendar
+	err      error
+}
+
+func resolveDateContext(pattern string, loc Locale) dateContext {
+	ctx := dateContext{locale: loc, cjk: loc.CJK, calendar: loc.Calendar}
+	if ctx.calendar == CalendarJapanese {
+		ctx.era = true
+	}
+	r := []rune(pattern)
+	for i := 0; i < len(r); i++ {
+		switch r[i] {
+		case '"':
+			i++
+			for i < len(r) && r[i] != '"' {
+				i++
+			}
+		case '\\':
+			i++
+		case '[':
+			j := i + 1
+			var b strings.Builder
+			for j < len(r) && r[j] != ']' {
+				b.WriteRune(r[j])
+				j++
+			}
+			if j >= len(r) {
+				return ctx
+			}
+			content := b.String()
+			if strings.HasPrefix(content, "$-") {
+				code := strings.ToLower(strings.TrimSpace(content[2:]))
+				switch code {
+				case "f800", "f400":
+				case "1010411", "411":
+					ctx.era = true
+					ctx.cjk = true
+					ctx.locale = Japanese
+					ctx.calendar = CalendarJapanese
+				case "1070000":
+					ctx.locale = Hijri
+					ctx.calendar = CalendarHijri
+				case "41e":
+					ctx.locale = Thai
+					ctx.calendar = CalendarThai
+				case "804":
+					ctx.cjk = true
+					ctx.locale = Chinese
+				case "404":
+					ctx.cjk = true
+					ctx.locale = ChineseTraditional
+				case "412":
+					ctx.cjk = true
+					ctx.locale = Korean
+				case "407":
+					ctx.locale = German
+				case "40c":
+					ctx.locale = French
+				case "409":
+					ctx.locale = English
+				default:
+					if isHexCode(code) && len(code) >= 5 {
+						ctx.err = fmt.Errorf("format: unsupported calendar %q", code)
+					}
+				}
+			}
+			i = j
+		}
+	}
+	return ctx
+}
+
+func isHexCode(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 type dtKind uint8
@@ -78,6 +172,9 @@ const (
 	dtElapsedHour
 	dtElapsedMinute
 	dtElapsedSecond
+	dtCJKWeekday
+	dtEraName
+	dtEraYear
 )
 
 type dtToken struct {
@@ -86,7 +183,7 @@ type dtToken struct {
 	text  string
 }
 
-func tokenizeDatePattern(p string) ([]dtToken, error) {
+func tokenizeDatePatternCtx(p string, ctx dateContext) ([]dtToken, error) {
 	r := []rune(p)
 	var toks []dtToken
 
@@ -146,13 +243,13 @@ func tokenizeDatePattern(p string) ([]dtToken, error) {
 			case "s", "ss":
 				toks = append(toks, dtToken{kind: dtElapsedSecond, count: len(content)})
 			case "$-f800": // system long date
-				sub, err := tokenizeDatePattern("dddd, mmmm d, yyyy")
+				sub, err := tokenizeDatePatternCtx("dddd, mmmm d, yyyy", ctx)
 				if err != nil {
 					return nil, err
 				}
 				toks = append(toks, sub...)
 			case "$-f400": // system time
-				sub, err := tokenizeDatePattern("h:mm:ss AM/PM")
+				sub, err := tokenizeDatePatternCtx("h:mm:ss AM/PM", ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -161,6 +258,8 @@ func tokenizeDatePattern(p string) ([]dtToken, error) {
 				switch {
 				case isColorToken(content):
 					// no plain-text output
+				case strings.HasPrefix(content, "$-"):
+					// Locale/calendar tags were resolved by resolveDateContext.
 				case strings.HasPrefix(content, "$"):
 					sym := content[1:]
 					if k := strings.IndexByte(sym, '-'); k >= 0 {
@@ -189,7 +288,8 @@ func tokenizeDatePattern(p string) ([]dtToken, error) {
 		case matchFold(r, i, "A/P"):
 			toks = append(toks, dtToken{kind: dtAMPM, count: 3, text: string(r[i : i+3])})
 			i += 3
-		case isDateLetter(c):
+		case isDateLetter(c) || (ctx.cjk && (c == 'a' || c == 'A')) ||
+			(ctx.era && (c == 'g' || c == 'G' || c == 'e' || c == 'E')):
 			start := i
 			lower := unicode.ToLower(c)
 			for i < len(r) && unicode.ToLower(r[i]) == lower {
@@ -211,6 +311,16 @@ func tokenizeDatePattern(p string) ([]dtToken, error) {
 				toks = append(toks, dtToken{kind: dtHour, count: n})
 			case 's':
 				toks = append(toks, dtToken{kind: dtSecond, count: n})
+			case 'a':
+				if ctx.cjk && (n == 3 || n == 4) {
+					toks = append(toks, dtToken{kind: dtCJKWeekday, count: n})
+				} else {
+					addLiteral(strings.Repeat("a", n))
+				}
+			case 'g':
+				toks = append(toks, dtToken{kind: dtEraName, count: n})
+			case 'e':
+				toks = append(toks, dtToken{kind: dtEraYear, count: n})
 			}
 		default:
 			addLiteral(string(c))
@@ -307,7 +417,8 @@ type dateParts struct {
 	elapsedS  int64
 }
 
-func renderDate(toks []dtToken, serial float64, loc Locale, sys DateSystem) (string, error) {
+func renderDate(toks []dtToken, serial float64, ctx dateContext, sys DateSystem) (string, error) {
+	loc := ctx.locale.withDefaults()
 	hasTime := false
 	hasSecond, hasMinute, hasHour, hasAMPM := false, false, false, false
 	fracWidth := 0
@@ -385,6 +496,12 @@ func renderDate(toks []dtToken, serial float64, loc Locale, sys DateSystem) (str
 	}
 	p.y, p.m, p.d = y, m, d
 	p.weekday = weekdayIndexFor(sys, dayIdx)
+	switch ctx.calendar {
+	case CalendarHijri:
+		p.y, p.m, p.d = gregorianToHijri(y, m, d)
+	case CalendarThai:
+		p.y += thaiBuddhistOffset
+	}
 
 	var b strings.Builder
 	for _, t := range toks {
@@ -393,29 +510,29 @@ func renderDate(toks []dtToken, serial float64, loc Locale, sys DateSystem) (str
 			b.WriteString(t.text)
 		case dtYear:
 			if t.count <= 2 {
-				b.WriteString(padInt(y%100, 2))
+				b.WriteString(padInt(p.y%100, 2))
 			} else {
-				b.WriteString(padInt(y, 4))
+				b.WriteString(padInt(p.y, 4))
 			}
 		case dtMonth:
 			switch {
 			case t.count == 1:
-				b.WriteString(strconv.Itoa(m))
+				b.WriteString(strconv.Itoa(p.m))
 			case t.count == 2:
-				b.WriteString(padInt(m, 2))
+				b.WriteString(padInt(p.m, 2))
 			case t.count == 3:
-				b.WriteString(loc.MonthsAbbr[m-1])
+				b.WriteString(loc.MonthsAbbr[p.m-1])
 			case t.count == 4:
-				b.WriteString(loc.Months[m-1])
+				b.WriteString(loc.Months[p.m-1])
 			default:
-				b.WriteString(firstRune(loc.Months[m-1]))
+				b.WriteString(firstRune(loc.Months[p.m-1]))
 			}
 		case dtDay:
 			switch {
 			case t.count == 1:
-				b.WriteString(strconv.Itoa(d))
+				b.WriteString(strconv.Itoa(p.d))
 			case t.count == 2:
-				b.WriteString(padInt(d, 2))
+				b.WriteString(padInt(p.d, 2))
 			default:
 				if t.count >= 4 {
 					b.WriteString(loc.Weekdays[p.weekday])
@@ -469,6 +586,27 @@ func renderDate(toks []dtToken, serial float64, loc Locale, sys DateSystem) (str
 				label = strings.ToLower(label)
 			}
 			b.WriteString(label)
+		case dtCJKWeekday:
+			if t.count >= 4 {
+				b.WriteString(loc.Weekdays[p.weekday])
+			} else {
+				b.WriteString(loc.WeekdaysAbbr[p.weekday])
+			}
+		case dtEraName:
+			era, _ := japaneseEra(p.y, p.m, p.d)
+			if t.count == 1 {
+				b.WriteString(firstRune(era))
+			} else {
+				b.WriteString(era)
+			}
+		case dtEraYear:
+			_, start := japaneseEra(p.y, p.m, p.d)
+			ey := p.y - start + 1
+			if t.count >= 2 {
+				b.WriteString(padInt(ey, 2))
+			} else {
+				b.WriteString(strconv.Itoa(ey))
+			}
 		case dtElapsedHour:
 			b.WriteString(padInt64(p.elapsedH, t.count))
 		case dtElapsedMinute:
@@ -478,6 +616,24 @@ func renderDate(toks []dtToken, serial float64, loc Locale, sys DateSystem) (str
 		}
 	}
 	return b.String(), nil
+}
+
+// japaneseEra returns the Japanese era name and first Gregorian year covering
+// the given date.
+func japaneseEra(y, m, d int) (name string, startYear int) {
+	date := y*10000 + m*100 + d
+	switch {
+	case date >= 20190501:
+		return "令和", 2019
+	case date >= 19890108:
+		return "平成", 1989
+	case date >= 19261225:
+		return "昭和", 1926
+	case date >= 19120730:
+		return "大正", 1912
+	default:
+		return "明治", 1868
+	}
 }
 
 // weekdayIndexFor maps a day number in sys to Excel's weekday, where serial 1

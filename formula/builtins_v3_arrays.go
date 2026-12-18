@@ -103,8 +103,14 @@ func builtinSequence(vm *VM, args []Value) cell.CellValue {
 		}
 		step = f
 	}
+	if vm.pollCancel() {
+		return cell.NewError(cell.ErrValue)
+	}
 	data := make([]cell.CellValue, rows*cols)
 	for i := range data {
+		if i&63 == 0 && vm.pollCancel() {
+			return cell.NewError(cell.ErrValue)
+		}
 		data[i] = cell.NewNumber(start + step*float64(i))
 	}
 	return vm.newArray(rows, cols, data)
@@ -170,8 +176,14 @@ func builtinRandArray(vm *VM, args []Value) cell.CellValue {
 	if vm.rng == nil {
 		vm.resetRandom()
 	}
+	if vm.pollCancel() {
+		return cell.NewError(cell.ErrValue)
+	}
 	data := make([]cell.CellValue, rows*cols)
 	for i := range data {
+		if i&63 == 0 && vm.pollCancel() {
+			return cell.NewError(cell.ErrValue)
+		}
 		if whole {
 			span := hi - lo + 1
 			if span <= 0 {
@@ -801,9 +813,7 @@ func builtinWrap(vm *VM, args []Value, toCols bool) cell.CellValue {
 	for i := range out {
 		out[i] = pad
 	}
-	for i, v := range vals {
-		out[i] = v
-	}
+	copy(out, vals)
 	return vm.newArray(outRows, wrap, out)
 }
 

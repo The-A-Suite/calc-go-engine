@@ -9,12 +9,15 @@ import (
 
 // builtinIsRef reports whether the unevaluated argument is a reference.
 func builtinIsRef(vm *VM, args []Value) cell.CellValue {
-	return cell.NewBool(args[0].Ref != nil)
+	return cell.NewBool(args[0].Ref != nil || len(args[0].Areas) > 0)
 }
 
-// builtinAreas reports the number of areas in a reference. Union/multi-area
-// references are not modeled yet, so every valid reference is one area.
+// builtinAreas reports the number of areas in a reference. A parenthesized
+// union such as (A1:A2,B1:B2) yields one area per operand.
 func builtinAreas(vm *VM, args []Value) cell.CellValue {
+	if n := len(args[0].Areas); n > 0 {
+		return cell.NewNumber(float64(n))
+	}
 	if args[0].Ref != nil {
 		return cell.NewNumber(1)
 	}

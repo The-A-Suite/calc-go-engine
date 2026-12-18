@@ -46,7 +46,18 @@ type Token struct {
 	Bool     bool
 	Err      cell.ErrorCode
 	Coord    cell.Coord
-	Sheet    uint16 // resolved sheet for a qualified reference or name
+	Coord2   cell.Coord // second endpoint for synthetic whole-column/row ranges
+	Sheet    uint16     // resolved sheet for a qualified reference or name
 	HasSheet bool
 	Pos      int
+
+	// Synthetic whole-column/whole-row range metadata produced by rewrite
+	// scanners (never emitted directly by the lexer).
+	wholeCol      bool
+	wholeRow      bool
+	wholeEnd      int // end of the second endpoint label
+	wholeMid      int // start of the second endpoint label
+	wholeFirstEnd int // end of the first endpoint label
+	wholeAbs1     bool
+	wholeAbs2     bool
 }

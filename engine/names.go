@@ -72,6 +72,7 @@ func (wb *Workbook) SetName(dn DefinedName) error {
 	if dn.Sheet >= 0 {
 		key = fmt.Sprintf("%d!%s", dn.Sheet, name)
 	}
+	pre := wb.beginFullEditLocked()
 	wb.names[key] = &nameEntry{
 		def:          DefinedName{Name: name, Sheet: dn.Sheet, Formula: text},
 		key:          key,
@@ -79,7 +80,9 @@ func (wb *Workbook) SetName(dn DefinedName) error {
 		prog:         prog,
 	}
 	wb.invalidateGraphLocked()
+	wb.markAllDirtyLocked()
 	wb.publishLocked()
+	wb.commitFullEditLocked("SetName", pre)
 	return nil
 }
 
@@ -99,9 +102,12 @@ func (wb *Workbook) DeleteName(name string, sheet int) bool {
 	if _, ok := wb.names[key]; !ok {
 		return false
 	}
+	pre := wb.beginFullEditLocked()
 	delete(wb.names, key)
 	wb.invalidateGraphLocked()
+	wb.markAllDirtyLocked()
 	wb.publishLocked()
+	wb.commitFullEditLocked("DeleteName", pre)
 	return true
 }
 

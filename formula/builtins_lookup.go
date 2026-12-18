@@ -222,6 +222,131 @@ func builtinVLookup(vm *VM, args []Value) cell.CellValue {
 	return resultAt(best)
 }
 
+// lookupVector extracts a single-row or single-column reference as values.
+func lookupVector(vm *VM, v Value) ([]cell.CellValue, bool) {
+	if v.Ref == nil {
+		return nil, false
+	}
+	r := *v.Ref
+	rows := int(r.R2-r.R1) + 1
+	cols := int(r.C2-r.C1) + 1
+	if rows != 1 && cols != 1 {
+		return nil, false
+	}
+	n := rows * cols
+	out := make([]cell.CellValue, 0, n)
+	for i := 0; i < n; i++ {
+		var coord cell.Coord
+		if rows == 1 {
+			coord = cell.MakeCoord(r.Sheet, r.R1, r.C1+uint32(i))
+		} else {
+			coord = cell.MakeCoord(r.Sheet, r.R1+uint32(i), r.C1)
+		}
+		out = append(out, vm.src.CellAt(coord))
+	}
+	return out, true
+}
+
+// builtinLookup implements LOOKUP(value, lookup_vector, [result_vector]) and
+// the array form LOOKUP(value, array) using approximate ascending matching.
+func builtinLookup(vm *VM, args []Value) cell.CellValue {
+	key := vm.scalar(args[0])
+	if key.Type == cell.TypeError {
+		return key
+	}
+	if len(args) == 3 {
+		lookup, ok := lookupVector(vm, args[1])
+		if !ok {
+			return cell.NewError(cell.ErrNA)
+		}
+		result, ok := lookupVector(vm, args[2])
+		if !ok || len(result) != len(lookup) {
+			return cell.NewError(cell.ErrValue)
+		}
+		best := -1
+		for i, v := range lookup {
+			if v.Type == cell.TypeEmpty {
+				continue
+			}
+			cmp, ev, hasErr := cell.Compare(v, key, vm.resolve)
+			if hasErr {
+				return ev
+			}
+			if cmp <= 0 {
+				best = i
+			}
+		}
+		if best < 0 {
+			return cell.NewError(cell.ErrNA)
+		}
+		return result[best]
+	}
+	if len(args) != 2 {
+		return cell.NewError(cell.ErrValue)
+	}
+	if args[1].Ref != nil {
+		r := *args[1].Ref
+		rows := int(r.R2-r.R1) + 1
+		cols := int(r.C2-r.C1) + 1
+		if rows == 1 || cols == 1 {
+			lookup, ok := lookupVector(vm, args[1])
+			if !ok {
+				return cell.NewError(cell.ErrNA)
+			}
+			best := -1
+			for i, v := range lookup {
+				if v.Type == cell.TypeEmpty {
+					continue
+				}
+				cmp, ev, hasErr := cell.Compare(v, key, vm.resolve)
+				if hasErr {
+					return ev
+				}
+				if cmp <= 0 {
+					best = i
+				}
+			}
+			if best < 0 {
+				return cell.NewError(cell.ErrNA)
+			}
+			return lookup[best]
+		}
+		// Array form: taller arrays search the first column and return the
+		// last column; wider arrays search the first row and return the last row.
+		var searchCoord, resultCoord func(i int) cell.Coord
+		if rows >= cols {
+			searchCoord = func(i int) cell.Coord { return cell.MakeCoord(r.Sheet, r.R1+uint32(i), r.C1) }
+			resultCoord = func(i int) cell.Coord { return cell.MakeCoord(r.Sheet, r.R1+uint32(i), r.C2) }
+		} else {
+			searchCoord = func(i int) cell.Coord { return cell.MakeCoord(r.Sheet, r.R1, r.C1+uint32(i)) }
+			resultCoord = func(i int) cell.Coord { return cell.MakeCoord(r.Sheet, r.R2, r.C1+uint32(i)) }
+		}
+		n := rows
+		if cols > rows {
+			n = cols
+		}
+		best := -1
+		for i := 0; i < n; i++ {
+			v := vm.src.CellAt(searchCoord(i))
+			if v.Type == cell.TypeEmpty {
+				continue
+			}
+			cmp, ev, hasErr := cell.Compare(v, key, vm.resolve)
+			if hasErr {
+				return ev
+			}
+			if cmp <= 0 {
+				best = i
+			}
+		}
+		if best < 0 {
+			return cell.NewError(cell.ErrNA)
+		}
+		return vm.src.CellAt(resultCoord(best))
+	}
+	return cell.NewError(cell.ErrValue)
+}
+
 // builtinIndex implements INDEX(array, row_num, [column_num]) for 1-D and 2-D
 // references. Whole-row/column (0 index) forms need dynamic arrays and are
 // rejected with #VALUE! until spills land.
@@ -317,8 +442,19 @@ func builtinIndex(vm *VM, args []Value) cell.CellValue {
 			return cell.NewError(cell.ErrValue) // whole-row result needs spills
 		}
 	}
-	if row == 0 || col == 0 {
-		return cell.NewError(cell.ErrValue) // whole-row/column result needs spills
+	if col == 0 {
+		if width == 1 {
+			col = 1
+		} else {
+			return cell.NewError(cell.ErrValue) // whole-row result needs spills
+		}
+	}
+	if row == 0 {
+		if height == 1 {
+			row = 1
+		} else {
+			return cell.NewError(cell.ErrValue) // whole-column result needs spills
+		}
 	}
 	if row > height || col > width {
 		return cell.NewError(cell.ErrRef)

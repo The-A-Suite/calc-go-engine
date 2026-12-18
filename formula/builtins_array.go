@@ -56,11 +56,11 @@ func builtinMMult(vm *VM, args []Value) cell.CellValue {
 	if c1 != r2 {
 		return cell.NewError(cell.ErrValue)
 	}
-	a, errv := numericMatrix(vm, v1)
+	a, errv := numericMatrix(v1)
 	if errv != nil {
 		return *errv
 	}
-	b, errv := numericMatrix(vm, v2)
+	b, errv := numericMatrix(v2)
 	if errv != nil {
 		return *errv
 	}
@@ -83,7 +83,7 @@ func builtinMMult(vm *VM, args []Value) cell.CellValue {
 	return vm.newArray(r1, c2, out)
 }
 
-func numericMatrix(vm *VM, vals []cell.CellValue) ([]float64, *cell.CellValue) {
+func numericMatrix(vals []cell.CellValue) ([]float64, *cell.CellValue) {
 	out := make([]float64, len(vals))
 	for i, c := range vals {
 		switch c.Type {

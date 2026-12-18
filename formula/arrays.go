@@ -2,6 +2,7 @@ package formula
 
 import (
 	"github.com/The-A-Suite/calc-go-engine/cell"
+	"github.com/The-A-Suite/calc-go-engine/storage"
 )
 
 // MaxArrayCells bounds a single intermediate ArrayMatrix working set
@@ -40,20 +41,20 @@ func (vm *VM) newArray(rows, cols int, data []cell.CellValue) cell.CellValue {
 	if len(data) != rows*cols {
 		return cell.NewError(cell.ErrValue)
 	}
-	vm.arrays = append(vm.arrays, &ArrayMatrix{Rows: rows, Cols: cols, Data: data})
-	id := uint32(len(vm.arrays))
-	return cell.NewSlabValue(cell.TypeArray, id)
+	h := vm.slab.Alloc(&ArrayMatrix{Rows: rows, Cols: cols, Data: data})
+	return cell.NewSlabValue(cell.TypeArray, uint32(h))
 }
 
 func (vm *VM) arrayOf(cv cell.CellValue) *ArrayMatrix {
 	if cv.Type != cell.TypeArray || cv.Handle == 0 {
 		return nil
 	}
-	idx := int(cv.Handle) - 1
-	if idx < 0 || idx >= len(vm.arrays) {
+	obj, ok := vm.slab.TryGet(storage.Handle(cv.Handle))
+	if !ok {
 		return nil
 	}
-	return vm.arrays[idx]
+	arr, _ := obj.(*ArrayMatrix)
+	return arr
 }
 
 func (vm *VM) refArray(rect RangeRect) (*ArrayMatrix, cell.ErrorCode) {

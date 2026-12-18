@@ -133,7 +133,7 @@ func splitFractionInt(s string) (prefix, intPat string, grouping bool) {
 	return prefix, intPat, grouping
 }
 
-func (fs *fractionSpec) render(v float64) string {
+func (fs *fractionSpec) renderSep(v float64, groupSep string) string {
 	if fs.improper {
 		return fs.renderImproper(v)
 	}
@@ -151,7 +151,7 @@ func (fs *fractionSpec) render(v float64) string {
 		num = 0
 	}
 
-	intText := renderFractionInt(fs.intPat, fs.grouping, whole)
+	intText := renderFractionIntSep(fs.intPat, fs.grouping, whole, groupSep)
 	if num == 0 {
 		if intText == "" {
 			intText = "0"
@@ -227,7 +227,7 @@ func padFractionValue(v int, pat string, width int) string {
 	return strings.Repeat(" ", width-len(s)) + s
 }
 
-func renderFractionInt(pat string, grouping bool, whole int64) string {
+func renderFractionIntSep(pat string, grouping bool, whole int64, groupSep string) string {
 	if pat == "" {
 		return ""
 	}
@@ -239,14 +239,14 @@ func renderFractionInt(pat string, grouping bool, whole int64) string {
 		digits = strings.Repeat("0", required-len(digits)) + digits
 	}
 	if grouping {
-		digits = groupThousands(digits)
+		digits = groupThousandsSep(digits, groupSep)
 	}
 	return digits
 }
 
 func pow10i(n int) int {
 	p := 1
-	for i := 0; i < n; i++ {
+	for range n {
 		p *= 10
 	}
 	return p

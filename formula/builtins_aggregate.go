@@ -13,15 +13,13 @@ type aggItem struct {
 	direct bool
 }
 
-// isNestedAggregateCell reports whether the cell's formula is a SUBTOTAL or
-// AGGREGATE call, used by AGGREGATE options 0..3 to skip nested aggregates.
-func (vm *VM) isNestedAggregateCell(coord cell.Coord) bool {
+func (vm *VM) formulaHead(coord cell.Coord) string {
 	if vm.meta == nil {
-		return false
+		return ""
 	}
 	text, ok := vm.meta.FormulaText(coord)
 	if !ok {
-		return false
+		return ""
 	}
 	s := strings.ToUpper(strings.TrimSpace(text))
 	s = strings.TrimSpace(strings.TrimPrefix(s, "="))
@@ -32,21 +30,39 @@ func (vm *VM) isNestedAggregateCell(coord cell.Coord) bool {
 		case strings.HasPrefix(s, "_XLWS."):
 			s = s[len("_XLWS."):]
 		default:
-			goto done
+			return s
 		}
 	}
-done:
+}
+
+// isNestedAggregateCell reports whether the cell's formula is a SUBTOTAL or
+// AGGREGATE call, used by AGGREGATE options 0..3 to skip nested aggregates.
+func (vm *VM) isNestedAggregateCell(coord cell.Coord) bool {
+	s := vm.formulaHead(coord)
 	return strings.HasPrefix(s, "SUBTOTAL(") || strings.HasPrefix(s, "AGGREGATE(")
 }
 
-// aggregateItems flattens the reference/array arguments of AGGREGATE,
-// applying nested-aggregate and error filtering.
-func (vm *VM) aggregateItems(args []Value, ignoreNested, ignoreErrors bool) ([]aggItem, *cell.CellValue) {
+// isSubtotalCell reports whether the cell's formula is a SUBTOTAL call, used by
+// SUBTOTAL to ignore nested subtotals.
+func (vm *VM) isSubtotalCell(coord cell.Coord) bool {
+	return strings.HasPrefix(vm.formulaHead(coord), "SUBTOTAL(")
+}
+
+type aggFilter struct {
+	ignoreNested bool
+	subtotalOnly bool
+	ignoreHidden bool
+	ignoreErrors bool
+}
+
+// aggregateItems flattens the reference/array arguments of SUBTOTAL/AGGREGATE,
+// applying nested-aggregate, hidden-row, and error filtering.
+func (vm *VM) aggregateItems(args []Value, f aggFilter) ([]aggItem, *cell.CellValue) {
 	var items []aggItem
 	var firstErr *cell.CellValue
 	add := func(c cell.CellValue, direct bool) bool {
 		if c.Type == cell.TypeError {
-			if ignoreErrors {
+			if f.ignoreErrors {
 				return true
 			}
 			if firstErr == nil {
@@ -62,10 +78,19 @@ func (vm *VM) aggregateItems(args []Value, ignoreNested, ignoreErrors bool) ([]a
 		if arg.Ref != nil {
 			rect := *arg.Ref
 			for r := rect.R1; r <= rect.R2; r++ {
+				if f.ignoreHidden && vm.rowHidden(rect.Sheet, r) {
+					continue
+				}
 				for col := rect.C1; col <= rect.C2; col++ {
 					coord := cell.MakeCoord(rect.Sheet, r, col)
-					if ignoreNested && vm.isNestedAggregateCell(coord) {
-						continue
+					if f.ignoreNested {
+						if f.subtotalOnly {
+							if vm.isSubtotalCell(coord) {
+								continue
+							}
+						} else if vm.isNestedAggregateCell(coord) {
+							continue
+						}
 					}
 					if !add(vm.src.CellAt(coord), false) {
 						return nil, firstErr
@@ -156,14 +181,14 @@ func builtinAggregate(vm *VM, args []Value) cell.CellValue {
 	}
 	ignoreErrors := opt == 2 || opt == 3 || opt == 6 || opt == 7
 	ignoreNested := opt <= 3
-	// AutoFilter/manual hidden-row metadata is not modeled yet, so options
-	// 1/3/5/7 behave like their non-hidden counterparts for now.
+	ignoreHidden := opt == 1 || opt == 3 || opt == 5 || opt == 7
+	filter := aggFilter{ignoreNested: ignoreNested, ignoreHidden: ignoreHidden, ignoreErrors: ignoreErrors}
 
 	if fn >= 14 {
 		if len(args) != 4 {
 			return cell.NewError(cell.ErrValue)
 		}
-		items, errp := vm.aggregateItems(args[2:3], ignoreNested, ignoreErrors)
+		items, errp := vm.aggregateItems(args[2:3], filter)
 		if errp != nil {
 			return *errp
 		}
@@ -205,7 +230,7 @@ func builtinAggregate(vm *VM, args []Value) cell.CellValue {
 		}
 	}
 
-	items, errp := vm.aggregateItems(args[2:], ignoreNested, ignoreErrors)
+	items, errp := vm.aggregateItems(args[2:], filter)
 	if errp != nil {
 		return *errp
 	}

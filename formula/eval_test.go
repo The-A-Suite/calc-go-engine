@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
@@ -14,6 +15,14 @@ func (m mapSource) CellAt(c cell.Coord) cell.CellValue {
 		return v
 	}
 	return cell.NewEmpty()
+}
+
+// SheetID lets INDIRECT resolve the single "Sheet1" sheet in golden fixtures.
+func (m mapSource) SheetID(name string) (uint16, bool) {
+	if strings.EqualFold(name, "Sheet1") {
+		return 0, true
+	}
+	return 0, false
 }
 
 func run(t *testing.T, in *intern.Interner, src CellSource, f string) cell.CellValue {

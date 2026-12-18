@@ -176,11 +176,21 @@ func (vm *VM) resolveIndirectSheet(s string) (uint16, string, bool) {
 	return 0, s, true
 }
 
-// parseReferenceText parses "A1", "$B$2:$C$3", or their R1C1 equivalents.
+// parseReferenceText parses "A1", "$B$2:$C$3", whole A:A / 1:1 ranges, or
+// their R1C1 equivalents.
 func parseReferenceText(s string, a1 bool, sheet uint16, vm *VM) (RangeRect, bool) {
 	parts := strings.Split(s, ":")
 	if len(parts) > 2 {
 		return RangeRect{}, false
+	}
+	if len(parts) == 2 {
+		if a1 {
+			if rect, ok := parseA1WholeRange(parts[0], parts[1], sheet); ok {
+				return rect, true
+			}
+		} else if rect, ok := parseR1C1WholeRange(parts[0], parts[1], sheet, vm); ok {
+			return rect, true
+		}
 	}
 	r1, c1, ok := parseRefPoint(parts[0], a1, vm)
 	if !ok {
@@ -211,6 +221,105 @@ func parseRefPoint(s string, a1 bool, vm *VM) (int, int, bool) {
 		return parseA1Point(s)
 	}
 	return parseR1C1Point(s, vm)
+}
+
+func parseA1ColAxis(s string) (uint32, bool) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "$")
+	if s == "" {
+		return 0, false
+	}
+	col := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch >= 'a' && ch <= 'z' {
+			ch -= 'a' - 'A'
+		}
+		if ch < 'A' || ch > 'Z' {
+			return 0, false
+		}
+		col = col*26 + int(ch-'A') + 1
+		if col > cell.MaxCols {
+			return 0, false
+		}
+	}
+	return uint32(col - 1), true
+}
+
+func parseA1RowAxis(s string) (uint32, bool) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "$")
+	if s == "" || !allDigits(s) {
+		return 0, false
+	}
+	row, err := strconv.Atoi(s)
+	if err != nil || row < 1 || row > cell.MaxRows {
+		return 0, false
+	}
+	return uint32(row - 1), true
+}
+
+// parseA1WholeRange parses a whole-column (A:C) or whole-row (1:3) reference.
+func parseA1WholeRange(left, right string, sheet uint16) (RangeRect, bool) {
+	if c1, ok := parseA1ColAxis(left); ok {
+		if c2, ok := parseA1ColAxis(right); ok {
+			if c1 > c2 {
+				c1, c2 = c2, c1
+			}
+			return RangeRect{Sheet: sheet, R1: 0, R2: cell.MaxRows - 1, C1: c1, C2: c2}, true
+		}
+	}
+	if r1, ok := parseA1RowAxis(left); ok {
+		if r2, ok := parseA1RowAxis(right); ok {
+			if r1 > r2 {
+				r1, r2 = r2, r1
+			}
+			return RangeRect{Sheet: sheet, R1: r1, R2: r2, C1: 0, C2: cell.MaxCols - 1}, true
+		}
+	}
+	return RangeRect{}, false
+}
+
+// parseR1C1WholeRange parses an R1C1 row/column shorthand range such as
+// R1:R3 or C[-1]:C.
+func parseR1C1WholeRange(left, right string, sheet uint16, vm *VM) (RangeRect, bool) {
+	left = strings.TrimSpace(left)
+	right = strings.TrimSpace(right)
+	baseRow, baseCol := uint32(0), uint32(0)
+	if cur, ok := vm.currentCell(); ok {
+		baseRow, baseCol = cur.Row(), cur.Col()
+	}
+	a, n1, ok1 := parseR1C1Single(left, baseRow, baseCol)
+	if !ok1 || n1 != len(left) {
+		return RangeRect{}, false
+	}
+	b, n2, ok2 := parseR1C1Single(right, baseRow, baseCol)
+	if !ok2 || n2 != len(right) {
+		return RangeRect{}, false
+	}
+	if a.kind == 0 || a.kind != b.kind {
+		return RangeRect{}, false
+	}
+	switch a.kind {
+	case 1:
+		if a.row < 0 || b.row < 0 || a.row >= int(cell.MaxRows) || b.row >= int(cell.MaxRows) {
+			return RangeRect{}, false
+		}
+		r1, r2 := a.row, b.row
+		if r1 > r2 {
+			r1, r2 = r2, r1
+		}
+		return RangeRect{Sheet: sheet, R1: uint32(r1), R2: uint32(r2), C1: 0, C2: cell.MaxCols - 1}, true
+	default:
+		if a.col < 0 || b.col < 0 || a.col >= int(cell.MaxCols) || b.col >= int(cell.MaxCols) {
+			return RangeRect{}, false
+		}
+		c1, c2 := a.col, b.col
+		if c1 > c2 {
+			c1, c2 = c2, c1
+		}
+		return RangeRect{Sheet: sheet, R1: 0, R2: cell.MaxRows - 1, C1: uint32(c1), C2: uint32(c2)}, true
+	}
 }
 
 func parseA1Point(s string) (int, int, bool) {

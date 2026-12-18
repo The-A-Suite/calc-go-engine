@@ -38,6 +38,7 @@ const (
 	OpMakeLambda    // A = lambda definition index
 	OpCallClosure   // A = arg count (callee is below the args on the stack)
 	OpSpillRef      // A1# spill reference operator
+	OpMakeUnion     // A = area count (pops references; pushes a multi-area reference)
 	OpHalt
 )
 
@@ -104,4 +105,8 @@ type Program struct {
 	StructRefs []StructRef
 	Locals     []string
 	Lambdas    []LambdaDef
+	// Volatile marks programs that call volatile or dynamic-reference
+	// functions (RAND, NOW, OFFSET, INDIRECT, ...). Incremental recalculation
+	// treats any workbook containing volatile programs as full-recalc only.
+	Volatile bool
 }

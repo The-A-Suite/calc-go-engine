@@ -14,7 +14,9 @@ type metaSource struct {
 	widths     map[uint32]float64
 	formats    map[cell.Coord]string
 	sheetNames map[string]uint16
+	sheetList  []string
 	sheetCount int
+	fileName   string
 }
 
 func (m *metaSource) CellAt(c cell.Coord) cell.CellValue { return m.cells.CellAt(c) }
@@ -31,6 +33,15 @@ func (m *metaSource) ColumnWidth(sheet uint16, col uint32) (float64, bool) {
 }
 
 func (m *metaSource) CellFormat(c cell.Coord) string { return m.formats[c] }
+
+func (m *metaSource) FileName() string { return m.fileName }
+
+func (m *metaSource) SheetName(sheet uint16) string {
+	if int(sheet) < len(m.sheetList) {
+		return m.sheetList[sheet]
+	}
+	return ""
+}
 
 func (m *metaSource) SheetID(name string) (uint16, bool) {
 	id, ok := m.sheetNames[strings.ToLower(name)]
@@ -119,16 +130,25 @@ func TestMetaFunctions(t *testing.T) {
 
 func TestCellFormatCode(t *testing.T) {
 	cases := map[string]string{
-		"":           "G",
-		"General":    "G",
-		"0.00":       "F2",
-		"0":          "F0",
-		"0%":         "P0",
-		"0.00%":      "P2",
-		"$#,##0.00":  "C2",
-		"0.00E+00":   "S2",
-		"yyyy-mm-dd": "D4",
-		"mm/dd/yyyy": "D4",
+		"":                "G",
+		"General":         "G",
+		"0.00":            "F2",
+		"0":               "F0",
+		"0%":              "P0",
+		"0.00%":           "P2",
+		"$#,##0.00":       "C2",
+		"0.00E+00":        "S2",
+		"yyyy-mm-dd":      "D4",
+		"mm/dd/yyyy":      "D4",
+		"dd-mmm-yy":       "D1",
+		"d-mmm":           "D2",
+		"mmm-yy":          "D3",
+		"mm-dd-yy":        "D5",
+		"h:mm:ss AM/PM":   "D6",
+		"h:mm AM/PM":      "D7",
+		"h:mm:ss":         "D8",
+		"h:mm":            "D9",
+		"yyyy-mm-dd h:mm": "D4",
 	}
 	for format, want := range cases {
 		if got := cellFormatCode(format); got != want {

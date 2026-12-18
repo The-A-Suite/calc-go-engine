@@ -78,7 +78,7 @@ func TestCancellationRollsBackWave(t *testing.T) {
 	wb := New()
 	mustSetValue(t, wb, at(0, 0), cell.NewNumber(1))
 	mustSetFormula(t, wb, at(0, 2), "=A1*2") // C1
-	mustSetFormula(t, wb, at(0, 1), "=REDUCE(0, SEQUENCE(500000), LAMBDA(a,b,a+b))")
+	mustSetFormula(t, wb, at(0, 1), "=REDUCE(0, SEQUENCE(500000), LAMBDA(a,b,a+b))+A1*0")
 	if _, err := wb.Calculate(); err != nil {
 		t.Fatalf("Calculate: %v", err)
 	}

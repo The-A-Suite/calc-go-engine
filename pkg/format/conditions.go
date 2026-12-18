@@ -112,15 +112,27 @@ func parseCondition(s string) (condition, bool, error) {
 // sign: positive/default, negative, zero. If no condition matches, sign-based
 // selection is used as a fallback.
 func selectSection(sections []string, x float64) (string, error) {
+	idx, err := selectSectionIndex(sections, x)
+	if err != nil {
+		return "", err
+	}
 	if len(sections) == 0 {
 		return "", nil
+	}
+	return sections[idx], nil
+}
+
+// selectSectionIndex is selectSection returning the selected section index.
+func selectSectionIndex(sections []string, x float64) (int, error) {
+	if len(sections) == 0 {
+		return 0, nil
 	}
 	conds := make([][]condition, len(sections))
 	hasCond := false
 	for i, s := range sections {
 		c, err := sectionConditions(s)
 		if err != nil {
-			return "", err
+			return 0, err
 		}
 		conds[i] = c
 		if len(c) > 0 {
@@ -137,15 +149,15 @@ func selectSection(sections []string, x float64) (string, error) {
 				}
 			}
 			if ok {
-				return sections[i], nil
+				return i, nil
 			}
 		}
 	}
 	switch {
 	case x == 0 && len(sections) >= 3:
-		return sections[2], nil
+		return 2, nil
 	case x < 0 && len(sections) >= 2:
-		return sections[1], nil
+		return 1, nil
 	}
-	return sections[0], nil
+	return 0, nil
 }

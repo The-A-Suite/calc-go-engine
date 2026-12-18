@@ -8,10 +8,10 @@ import (
 )
 
 func criteriaSource(in *intern.Interner) mapSource {
-	num := func(row uint32, col uint32, f float64) cell.Coord {
+	num := func(row uint32, col uint32, _ float64) cell.Coord {
 		return cell.MakeCoord(0, row, col)
 	}
-	text := func(row uint32, col uint32, s string) cell.Coord {
+	text := func(row uint32, col uint32, _ string) cell.Coord {
 		return cell.MakeCoord(0, row, col)
 	}
 	return mapSource{

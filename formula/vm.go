@@ -3,12 +3,14 @@ package formula
 import (
 	"context"
 	"fmt"
+	"math"
 	randv2 "math/rand/v2"
 	"time"
 
 	"github.com/The-A-Suite/calc-go-engine/cell"
 	"github.com/The-A-Suite/calc-go-engine/intern"
 	"github.com/The-A-Suite/calc-go-engine/pkg/format"
+	"github.com/The-A-Suite/calc-go-engine/storage"
 )
 
 // localStrFlag marks string handles allocated in a worker VM's private string
@@ -62,9 +64,12 @@ type NameResolver interface {
 }
 
 // Value is a runtime operand: either a scalar or a reference to a rectangle.
+// Areas holds multiple disjoint rectangles for a union reference; Ref points at
+// the first area so existing scalar/reference helpers keep working.
 type Value struct {
-	Val cell.CellValue
-	Ref *RangeRect
+	Val   cell.CellValue
+	Ref   *RangeRect
+	Areas []RangeRect
 }
 
 // VM executes compiled bytecode against a CellSource.
@@ -78,7 +83,7 @@ type VM struct {
 	names        NameResolver
 	tables       TableResolver
 	meta         MetaResolver
-	arrays       []*ArrayMatrix
+	slab         *storage.TransientSlab
 	nameStack    map[string]bool
 	nameDepth    int
 	nameSheet    uint16
@@ -91,13 +96,13 @@ type VM struct {
 	waveLocal    bool
 	dynamicDeps  []RangeRect
 	lookupCache  map[lookupCacheKey]*lookupIndex
+	lookupHits   uint64
 	rngSeed      uint64
 	rngEpoch     uint64
 	rng          *randv2.Rand
 	callFunc     uint16
 	callPC       int
 	volatileMemo map[volatileKey]cell.CellValue
-	lambdas      []*lambdaClosure
 	scopes       []map[string]Value
 	callDepth    int
 	tailIters    int
@@ -115,12 +120,24 @@ func NewVM(in *intern.Interner, src CellSource) *VM {
 		inputLocale: format.InputEN,
 		dateSystem:  cell.Date1900,
 		now:         time.Now,
+		slab:        storage.NewTransientSlab(),
 	}
 }
 
 // SetDateSystem selects the workbook date epoch used by date functions and
 // date formatting.
 func (vm *VM) SetDateSystem(sys cell.DateSystem) { vm.dateSystem = sys }
+
+// LookupCacheHits reports the number of exact-match lookup hash cache hits
+// accumulated by this VM.
+func (vm *VM) LookupCacheHits() uint64 { return vm.lookupHits }
+
+// ResetLookupCacheHits clears the lookup cache hit counter.
+func (vm *VM) ResetLookupCacheHits() { vm.lookupHits = 0 }
+
+// Slab exposes the worker-local transient slab used for per-evaluation
+// arrays and closures.
+func (vm *VM) Slab() *storage.TransientSlab { return vm.slab }
 
 // SetNames installs the defined-name resolver used by OpLoadName.
 func (vm *VM) SetNames(nr NameResolver) { vm.names = nr }
@@ -255,18 +272,17 @@ func (vm *VM) scalar(v Value) cell.CellValue {
 }
 
 // eachCell invokes fn for every cell of a reference or array, or once for a
-// scalar.
+// scalar. Union references visit each area in order, including overlapping
+// cells (matching Excel's union semantics).
 func (vm *VM) eachCell(v Value, fn func(cell.CellValue)) {
+	if len(v.Areas) > 0 {
+		for i := range v.Areas {
+			vm.scanRect(v.Areas[i], fn)
+		}
+		return
+	}
 	if v.Ref != nil {
-		if sc, ok := vm.src.(RangeScanner); ok {
-			sc.ScanRange(v.Ref.Sheet, v.Ref.R1, v.Ref.C1, v.Ref.R2, v.Ref.C2, fn)
-			return
-		}
-		for r := v.Ref.R1; r <= v.Ref.R2; r++ {
-			for col := v.Ref.C1; col <= v.Ref.C2; col++ {
-				fn(vm.src.CellAt(cell.MakeCoord(v.Ref.Sheet, r, col)))
-			}
-		}
+		vm.scanRect(*v.Ref, fn)
 		return
 	}
 	if v.Val.Type == cell.TypeArray {
@@ -280,6 +296,18 @@ func (vm *VM) eachCell(v Value, fn func(cell.CellValue)) {
 		return
 	}
 	fn(v.Val)
+}
+
+func (vm *VM) scanRect(rect RangeRect, fn func(cell.CellValue)) {
+	if sc, ok := vm.src.(RangeScanner); ok {
+		sc.ScanRange(rect.Sheet, rect.R1, rect.C1, rect.R2, rect.C2, fn)
+		return
+	}
+	for r := rect.R1; r <= rect.R2; r++ {
+		for col := rect.C1; col <= rect.C2; col++ {
+			fn(vm.src.CellAt(cell.MakeCoord(rect.Sheet, r, col)))
+		}
+	}
 }
 
 // implicitIntersect implements the @ operator. Scalars pass through; a
@@ -352,8 +380,7 @@ func (vm *VM) Run(p *Program) (cell.CellValue, error) {
 func (vm *VM) RunRaw(p *Program) (Value, error) {
 	vm.prog = p
 	vm.stack = vm.stack[:0]
-	vm.arrays = vm.arrays[:0]
-	vm.lambdas = vm.lambdas[:0]
+	vm.slab.Reset()
 	vm.scopes = vm.scopes[:0]
 	vm.callDepth = 0
 	vm.tailIters = 0
@@ -365,18 +392,16 @@ func (vm *VM) RunRaw(p *Program) (Value, error) {
 		vm.hasWaveNow = true
 		vm.waveLocal = true
 	}
-	defer func() {
-		if vm.waveLocal {
-			vm.hasWaveNow = false
-			vm.waveLocal = false
-		}
-	}()
 	if vm.nameStack != nil {
 		clear(vm.nameStack)
 	}
 	vm.nameDepth = 0
 	vm.resetVolatile()
 	v, err := vm.exec(0, len(p.Code))
+	if vm.waveLocal {
+		vm.hasWaveNow = false
+		vm.waveLocal = false
+	}
 	if err != nil {
 		return Value{}, err
 	}
@@ -487,7 +512,12 @@ func (vm *VM) exec(start, end int) (Value, error) {
 		ins := p.Code[ip]
 		switch ins.Op {
 		case OpPushConst:
-			vm.push(Value{Val: vm.constValue(p.Consts[ins.A])})
+			k := p.Consts[ins.A]
+			if k.Type == cell.TypeNumber {
+				vm.push(Value{Val: cell.NewNumber(k.Num)})
+				break
+			}
+			vm.push(Value{Val: vm.constValue(k)})
 
 		case OpLoadCell:
 			vm.push(Value{Val: vm.src.CellAt(p.Refs[ins.A])})
@@ -497,8 +527,44 @@ func (vm *VM) exec(start, end int) (Value, error) {
 			vm.push(Value{Ref: &rect})
 
 		case OpAdd, OpSub, OpMul, OpDiv, OpPow:
-			b := vm.pop()
-			a := vm.pop()
+			top := len(vm.stack)
+			b := vm.stack[top-1]
+			a := vm.stack[top-2]
+			if a.Ref == nil && b.Ref == nil && len(a.Areas) == 0 && len(b.Areas) == 0 &&
+				a.Val.Type == cell.TypeNumber && b.Val.Type == cell.TypeNumber {
+				x, y := a.Val.Num, b.Val.Num
+				var r float64
+				ec := cell.ErrNone
+				switch ins.Op {
+				case OpAdd:
+					r = x + y
+				case OpSub:
+					r = x - y
+				case OpMul:
+					r = x * y
+				case OpDiv:
+					if y == 0 {
+						ec = cell.ErrDiv0
+					} else {
+						r = x / y
+					}
+				default:
+					r = math.Pow(x, y)
+				}
+				var res cell.CellValue
+				if ec == cell.ErrNone && !(r <= math.MaxFloat64 && r >= -math.MaxFloat64) {
+					ec = cell.ErrNum
+				}
+				if ec != cell.ErrNone {
+					res = cell.NewError(ec)
+				} else {
+					res = cell.NewNumber(r)
+				}
+				vm.stack[top-2] = Value{Val: res}
+				vm.stack = vm.stack[:top-1]
+				break
+			}
+			vm.stack = vm.stack[:top-2]
 			apply := func(av, bv cell.CellValue) cell.CellValue {
 				switch ins.Op {
 				case OpAdd:
@@ -616,6 +682,35 @@ func (vm *VM) exec(start, end int) (Value, error) {
 		case OpIntersect:
 			a := vm.pop()
 			vm.push(Value{Val: vm.implicitIntersect(a)})
+
+		case OpMakeUnion:
+			n := int(ins.A)
+			if n <= 0 || n > len(vm.stack)-base {
+				return Value{}, fmt.Errorf("formula: invalid union operand count")
+			}
+			vals := make([]Value, n)
+			copy(vals, vm.stack[len(vm.stack)-n:])
+			vm.stack = vm.stack[:len(vm.stack)-n]
+			var areas []RangeRect
+			invalid := false
+			for _, v := range vals {
+				if len(v.Areas) > 0 {
+					areas = append(areas, v.Areas...)
+					continue
+				}
+				if v.Ref != nil {
+					areas = append(areas, *v.Ref)
+					continue
+				}
+				invalid = true
+				break
+			}
+			if invalid || len(areas) == 0 {
+				vm.push(Value{Val: cell.NewError(cell.ErrValue)})
+				continue
+			}
+			first := areas[0]
+			vm.push(Value{Ref: &first, Areas: areas})
 
 		case OpJump:
 			ip = int(ins.A) - 1

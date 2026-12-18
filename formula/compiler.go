@@ -12,6 +12,14 @@ type compiler struct {
 	callable func(string) bool
 	locals   []map[string]bool
 	tail     bool
+	volatile bool
+}
+
+// volatileBuiltins are functions whose results can change across calculation
+// waves (or whose reference targets are discovered dynamically).
+var volatileBuiltins = map[string]bool{
+	"RAND": true, "RANDBETWEEN": true, "RANDARRAY": true,
+	"NOW": true, "TODAY": true, "OFFSET": true, "INDIRECT": true,
 }
 
 // Compile lowers an AST into bytecode, validating built-in arity at compile
@@ -29,6 +37,7 @@ func CompileWithNames(n Node, callable func(string) bool) (*Program, error) {
 		return nil, err
 	}
 	c.prog.Code = append(c.prog.Code, Instruction{Op: OpHalt})
+	c.prog.Volatile = c.volatile
 	return c.prog, nil
 }
 
@@ -110,13 +119,29 @@ func (c *compiler) compile(n Node) error {
 		if v.From.Sheet() != v.To.Sheet() {
 			return fmt.Errorf("formula: 3D range across sheets is not supported in v1")
 		}
-		r1, r2 := v.From.Row(), v.To.Row()
-		if r1 > r2 {
-			r1, r2 = r2, r1
-		}
-		col1, col2 := v.From.Col(), v.To.Col()
-		if col1 > col2 {
-			col1, col2 = col2, col1
+		var r1, r2, col1, col2 uint32
+		switch {
+		case v.WholeColumn:
+			r1, r2 = 0, cell.MaxRows-1
+			col1, col2 = v.From.Col(), v.To.Col()
+			if col1 > col2 {
+				col1, col2 = col2, col1
+			}
+		case v.WholeRow:
+			r1, r2 = v.From.Row(), v.To.Row()
+			if r1 > r2 {
+				r1, r2 = r2, r1
+			}
+			col1, col2 = 0, cell.MaxCols-1
+		default:
+			r1, r2 = v.From.Row(), v.To.Row()
+			if r1 > r2 {
+				r1, r2 = r2, r1
+			}
+			col1, col2 = v.From.Col(), v.To.Col()
+			if col1 > col2 {
+				col1, col2 = col2, col1
+			}
 		}
 		c.prog.Ranges = append(c.prog.Ranges, RangeRect{
 			Sheet: v.From.Sheet(),
@@ -124,6 +149,13 @@ func (c *compiler) compile(n Node) error {
 			R2: r2, C2: col2,
 		})
 		c.emit(OpLoadRange, uint32(len(c.prog.Ranges)-1), 0)
+	case *UnionNode:
+		for _, area := range v.Areas {
+			if err := c.compileRefArg(area); err != nil {
+				return err
+			}
+		}
+		c.emit(OpMakeUnion, uint32(len(v.Areas)), 0)
 	case *NameNode:
 		c.prog.Names = append(c.prog.Names, NameRef{Name: strings.ToUpper(v.Name), Sheet: v.Sheet})
 		c.emit(OpLoadName, uint32(len(c.prog.Names)-1), 0)
@@ -226,6 +258,9 @@ func (c *compiler) compileCall(v *CallNode) error {
 	if len(v.Args) < fn.MinArgs || (fn.MaxArgs >= 0 && len(v.Args) > fn.MaxArgs) {
 		return fmt.Errorf("formula: %s expects %d..%d args, got %d",
 			fn.Name, fn.MinArgs, fn.MaxArgs, len(v.Args))
+	}
+	if volatileBuiltins[fn.Name] {
+		c.volatile = true
 	}
 	if fn.Lazy {
 		return c.compileLazyCall(uint16(id), v.Name, v.Args)
@@ -331,6 +366,10 @@ func (c *compiler) compileLambda(v *CallNode) error {
 		return err
 	}
 	sub.prog.Code = append(sub.prog.Code, Instruction{Op: OpHalt})
+	sub.prog.Volatile = sub.volatile
+	if sub.prog.Volatile {
+		c.volatile = true
+	}
 	c.prog.Lambdas = append(c.prog.Lambdas, LambdaDef{Params: params, Body: sub.prog})
 	c.emit(OpMakeLambda, uint32(len(c.prog.Lambdas)-1), 0)
 	return nil

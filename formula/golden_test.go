@@ -40,6 +40,29 @@ type goldenCase struct {
 	Tolerance float64 `json:"tolerance"`
 }
 
+// TestGoldenCorpusSize enforces the Prod-ready 500+ golden-case gate.
+func TestGoldenCorpusSize(t *testing.T) {
+	files, err := filepath.Glob("testdata/*_golden.json")
+	if err != nil {
+		t.Fatalf("glob fixtures: %v", err)
+	}
+	total := 0
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", path, err)
+		}
+		var g goldenFixture
+		if err := json.Unmarshal(data, &g); err != nil {
+			t.Fatalf("parse fixture %s: %v", path, err)
+		}
+		total += len(g.Cases)
+	}
+	if total < 500 {
+		t.Fatalf("golden fixture cases = %d, want >= 500", total)
+	}
+}
+
 // TestGoldenFixtures runs every testdata/*_golden.json fixture. New function
 // families add a fixture file; no runner changes are needed.
 func TestGoldenFixtures(t *testing.T) {

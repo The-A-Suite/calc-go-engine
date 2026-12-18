@@ -64,6 +64,8 @@ func init() {
 
 	// Statistics.
 	register("MEDIAN", 1, -1, builtinMedian)
+	register("AVEDEV", 1, -1, builtinAveDev)
+	register("DEVSQ", 1, -1, builtinDevSq)
 	register("MODE.SNGL", 1, -1, builtinModeSingle)
 	register("STDEV.S", 1, -1, builtinStdevS)
 	register("STDEV.P", 1, -1, builtinStdevP)
@@ -96,8 +98,8 @@ func init() {
 
 	// Text.
 	register("LEN", 1, 1, builtinLen)
-	register("LEFT", 2, 2, builtinLeft)
-	register("RIGHT", 2, 2, builtinRight)
+	register("LEFT", 1, 2, builtinLeft)
+	register("RIGHT", 1, 2, builtinRight)
 	register("MID", 3, 3, builtinMid)
 	register("FIND", 2, 3, builtinFind)
 	register("SEARCH", 2, 3, builtinSearch)
@@ -170,10 +172,28 @@ func init() {
 	register("FLOOR", 2, 2, builtinFloor)
 	register("FLOOR.MATH", 1, 3, builtinFloorMath)
 	register("MROUND", 2, 2, builtinMRound)
+	register("QUOTIENT", 2, 2, builtinQuotient)
+	register("EVEN", 1, 1, builtinEven)
+	register("ODD", 1, 1, builtinOdd)
 	register("PI", 0, 0, builtinPi)
+	register("RADIANS", 1, 1, builtinRadians)
+	register("DEGREES", 1, 1, builtinDegrees)
+	register("SIN", 1, 1, builtinSin)
+	register("COS", 1, 1, builtinCos)
+	register("TAN", 1, 1, builtinTan)
+	register("ASIN", 1, 1, builtinAsin)
+	register("ACOS", 1, 1, builtinAcos)
+	register("ATAN", 1, 1, builtinAtan)
+	register("ATAN2", 2, 2, builtinAtan2)
+	register("SINH", 1, 1, builtinSinh)
+	register("COSH", 1, 1, builtinCosh)
+	register("TANH", 1, 1, builtinTanh)
 	register("GCD", 1, -1, builtinGcd)
 	register("LCM", 1, -1, builtinLcm)
 	register("FACT", 1, 1, builtinFact)
+	register("FACTDOUBLE", 1, 1, builtinFactDouble)
+	register("COMBIN", 2, 2, builtinCombin)
+	register("PERMUT", 2, 2, builtinPermut)
 	register("RAND", 0, 0, builtinRand)
 	register("RANDBETWEEN", 2, 2, builtinRandBetween)
 	register("SEQUENCE", 1, 4, builtinSequence)
@@ -233,6 +253,7 @@ func init() {
 	register("WORKDAY.INTL", 2, 4, builtinWorkdayIntl)
 
 	// Lookup.
+	register("LOOKUP", 2, 3, builtinLookup)
 	register("MATCH", 2, 3, builtinMatch)
 	register("VLOOKUP", 3, 4, builtinVLookup)
 	register("HLOOKUP", 3, 4, builtinHLookup)
@@ -294,7 +315,7 @@ func init() {
 		"AVERAGEIF", "AVERAGEIFS", "MAX", "MIN", "SUM", "PRODUCT", "SUMPRODUCT",
 		"SUBTOTAL", "AGGREGATE", "COUNTBLANK", "MMULT", "TRANSPOSE",
 		"MINIFS", "MAXIFS", "MUNIT",
-		"MEDIAN", "MODE.SNGL", "MODE.MULT", "STDEV.S", "STDEV.P", "VAR.S",
+		"MEDIAN", "AVEDEV", "DEVSQ", "MODE.SNGL", "MODE.MULT", "STDEV.S", "STDEV.P", "VAR.S",
 		"VAR.P", "LARGE", "SMALL", "RANK.EQ", "RANK.AVG", "PERCENTILE.INC",
 		"QUARTILE.INC", "PERCENTILE.EXC", "QUARTILE.EXC", "CORREL",
 		"COVARIANCE.P", "COVARIANCE.S", "SLOPE", "INTERCEPT", "RSQ",
@@ -302,7 +323,7 @@ func init() {
 		"CONCAT", "CONCATENATE", "TEXTJOIN",
 		"AND", "OR", "XOR", "TYPE",
 		"GCD", "LCM",
-		"MATCH", "VLOOKUP", "HLOOKUP", "XLOOKUP", "XMATCH", "INDEX",
+		"MATCH", "LOOKUP", "VLOOKUP", "HLOOKUP", "XLOOKUP", "XMATCH", "INDEX",
 		"CELL", "SHEET", "SHEETS", "FORMULATEXT", "ISFORMULA",
 		"ISREF", "AREAS", "SINGLE",
 		"ROWS", "COLUMNS", "ROW", "COLUMN",
@@ -424,7 +445,7 @@ func (vm *VM) collectNumbers(args []Value) aggResult {
 }
 
 func (vm *VM) rangeStatsArg(args []Value) (RangeStats, bool) {
-	if len(args) != 1 || args[0].Ref == nil {
+	if len(args) != 1 || args[0].Ref == nil || len(args[0].Areas) > 0 {
 		return RangeStats{}, false
 	}
 	rs, ok := vm.src.(RangeStatsSource)

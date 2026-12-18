@@ -46,6 +46,7 @@ func (vm *VM) lookupIndexFor(rect RangeRect) *lookupIndex {
 	key := lookupCacheKey{rect: rect, version: version}
 	if vm.lookupCache != nil {
 		if idx := vm.lookupCache[key]; idx != nil {
+			vm.lookupHits++
 			return idx
 		}
 	}

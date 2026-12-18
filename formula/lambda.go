@@ -2,6 +2,7 @@ package formula
 
 import (
 	"github.com/The-A-Suite/calc-go-engine/cell"
+	"github.com/The-A-Suite/calc-go-engine/storage"
 )
 
 // MaxTailIterations bounds runaway tail-position closure iteration.
@@ -27,23 +28,24 @@ func (vm *VM) newLambda(params []LambdaParam, body *Program, captured map[string
 	if captured == nil {
 		captured = map[string]Value{}
 	}
-	vm.lambdas = append(vm.lambdas, &lambdaClosure{
+	h := vm.slab.Alloc(&lambdaClosure{
 		params:   params,
 		body:     body,
 		captured: captured,
 	})
-	return cell.NewSlabValue(cell.TypeLambda, uint32(len(vm.lambdas)))
+	return cell.NewSlabValue(cell.TypeLambda, uint32(h))
 }
 
 func (vm *VM) lambdaOf(cv cell.CellValue) *lambdaClosure {
 	if cv.Type != cell.TypeLambda || cv.Handle == 0 {
 		return nil
 	}
-	idx := int(cv.Handle) - 1
-	if idx < 0 || idx >= len(vm.lambdas) {
+	obj, ok := vm.slab.TryGet(storage.Handle(cv.Handle))
+	if !ok {
 		return nil
 	}
-	return vm.lambdas[idx]
+	clo, _ := obj.(*lambdaClosure)
+	return clo
 }
 
 func (vm *VM) lookupLocal(name string) (Value, bool) {
@@ -144,8 +146,8 @@ func (vm *VM) callLambdaLoop(cv cell.CellValue, args []Value) (Value, error) {
 				captured: captured,
 				selfName: clo.selfName,
 			}
-			vm.lambdas = append(vm.lambdas, next)
-			return Value{Val: cell.NewSlabValue(cell.TypeLambda, uint32(len(vm.lambdas)))}, nil
+			h := vm.slab.Alloc(next)
+			return Value{Val: cell.NewSlabValue(cell.TypeLambda, uint32(h))}, nil
 		}
 		if len(args) > len(clo.params) {
 			return Value{Val: cell.NewError(cell.ErrValue)}, nil

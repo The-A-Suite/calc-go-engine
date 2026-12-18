@@ -192,43 +192,116 @@ func builtinFact(vm *VM, args []Value) cell.CellValue {
 	return cell.NewNumber(result)
 }
 
-// builtinSubtotal implements SUBTOTAL(function_num, ref1, ...). Nesting is not
-// tracked, so a SUBTOTAL range that contains other SUBTOTAL cells is summed
-// like any other value.
+// builtinSubtotal implements SUBTOTAL(function_num, ref1, ...). The 100-series
+// ignores manually hidden rows; nested SUBTOTAL cells in references are always
+// skipped.
 func builtinSubtotal(vm *VM, args []Value) cell.CellValue {
 	fn, errv := vm.intArg(args[0])
 	if errv != nil {
 		return *errv
 	}
+	ignoreHidden := false
 	if fn >= 101 && fn <= 111 {
 		fn -= 100
+		ignoreHidden = true
 	}
-	var impl func(*VM, []Value) cell.CellValue
-	switch fn {
-	case 1:
-		impl = builtinAverage
-	case 2:
-		impl = builtinCount
-	case 3:
-		impl = builtinCountA
-	case 4:
-		impl = builtinMax
-	case 5:
-		impl = builtinMin
-	case 6:
-		impl = builtinProduct
-	case 7:
-		impl = builtinStdevS
-	case 8:
-		impl = builtinStdevP
-	case 9:
-		impl = builtinSum
-	case 10:
-		impl = builtinVarS
-	case 11:
-		impl = builtinVarP
-	default:
+	if fn < 1 || fn > 11 {
 		return cell.NewError(cell.ErrValue)
 	}
-	return impl(vm, args[1:])
+	items, errp := vm.aggregateItems(args[1:], aggFilter{
+		ignoreNested: true,
+		subtotalOnly: true,
+		ignoreHidden: ignoreHidden,
+	})
+	if errp != nil {
+		return *errp
+	}
+	if fn == 2 { // COUNT
+		n := 0
+		for _, it := range items {
+			if it.direct {
+				switch it.val.Type {
+				case cell.TypeNumber, cell.TypeBool:
+					n++
+				case cell.TypeString:
+					if _, ec := cell.ToNumber(it.val, vm.resolve); ec == cell.ErrNone {
+						n++
+					}
+				}
+			} else if it.val.Type == cell.TypeNumber {
+				n++
+			}
+		}
+		return cell.NewNumber(float64(n))
+	}
+	if fn == 3 { // COUNTA
+		n := 0
+		for _, it := range items {
+			if it.val.Type != cell.TypeEmpty {
+				n++
+			}
+		}
+		return cell.NewNumber(float64(n))
+	}
+	nums, errp := aggregateNumbers(vm, items)
+	if errp != nil {
+		return *errp
+	}
+	switch fn {
+	case 1: // AVERAGE
+		if len(nums) == 0 {
+			return cell.NewError(cell.ErrDiv0)
+		}
+		sum := 0.0
+		for _, x := range nums {
+			sum += x
+		}
+		return cell.NewNumber(sum / float64(len(nums)))
+	case 4: // MAX
+		if len(nums) == 0 {
+			return cell.NewNumber(0)
+		}
+		m := nums[0]
+		for _, x := range nums[1:] {
+			if x > m {
+				m = x
+			}
+		}
+		return cell.NewNumber(m)
+	case 5: // MIN
+		if len(nums) == 0 {
+			return cell.NewNumber(0)
+		}
+		m := nums[0]
+		for _, x := range nums[1:] {
+			if x < m {
+				m = x
+			}
+		}
+		return cell.NewNumber(m)
+	case 6: // PRODUCT
+		if len(nums) == 0 {
+			return cell.NewNumber(0)
+		}
+		p := 1.0
+		for _, x := range nums {
+			p *= x
+		}
+		return cell.NewNumber(p)
+	case 7, 8: // STDEV.S / STDEV.P
+		v, ec := varianceOf(nums, fn == 7)
+		if ec != cell.ErrNone {
+			return cell.NewError(ec)
+		}
+		return cell.NewNumber(math.Sqrt(v))
+	case 9: // SUM
+		return sumNumbers(nums)
+	case 10, 11: // VAR.S / VAR.P
+		v, ec := varianceOf(nums, fn == 10)
+		if ec != cell.ErrNone {
+			return cell.NewError(ec)
+		}
+		return cell.NewNumber(v)
+	}
+	return cell.NewError(cell.ErrValue)
 }

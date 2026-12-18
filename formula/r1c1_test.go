@@ -23,6 +23,10 @@ func TestToR1C1(t *testing.T) {
 		{"_xlfn.ABS(A1)", "_xlfn.ABS(R[-1]C[-1])"},
 		{"=SUM(Table1[Amount],Table1[@Qty])", "=SUM(Table1[Amount],Table1[@Qty])"},
 		{"Sheet2!A1+'My Sheet'!B2", "Sheet2!R[-1]C[-1]+'My Sheet'!RC"},
+		{"=A:A", "=C[-1]"},
+		{"=A:C", "=C[-1]:C[1]"},
+		{"=1:1", "=R[-1]"},
+		{"=$1:$3", "=R1:R3"},
 	}
 	for _, tc := range cases {
 		got, err := ToR1C1(tc.src, sheets, anchor)
@@ -57,7 +61,13 @@ func TestFromR1C1(t *testing.T) {
 		{"=r[-1]c[-1]", "=A1"},
 		{"=R[0]C[0]", "=B2"},
 		{"=SUM(ROUND(R1C1,2))", "=SUM(ROUND($A$1,2))"},
-		{"=R", "=R"},
+		{"=R", "=2:2"},
+		{"=C", "=B:B"},
+		{"=C1:C3", "=$A:$C"},
+		{"=R1:R3", "=$1:$3"},
+		{"=R[-1]:R", "=1:2"},
+		{"=C[-1]:C[1]", "=A:C"},
+		{"=SUM(R:R)", "=SUM(2:2)"},
 	}
 	for _, tc := range cases {
 		got, err := FromR1C1(tc.src, anchor)
@@ -91,6 +101,10 @@ func TestR1C1RoundTrip(t *testing.T) {
 		"=Sheet2!A1+'My Sheet'!B2",
 		`="A1"&A1`,
 		"=SUM(Table1[Amount],Table1[@Qty])",
+		"=A:A",
+		"=A:C",
+		"=1:1",
+		"=$1:$3",
 	}
 	for _, f := range formulas {
 		r1, err := ToR1C1(f, sheets, anchor)

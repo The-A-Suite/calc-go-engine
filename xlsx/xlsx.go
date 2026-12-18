@@ -1,17 +1,23 @@
 // Package xlsx reads and writes an OOXML .xlsx subset: multiple sheets, cell
 // values (numbers, text, booleans, errors), formulas with cached values
-// (including shared-formula translation on read), the 1904 date-system flag,
-// defined names, table definitions (`xl/tables/*.xml`), cell styles/number
-// formats, merged cells, custom column widths and row heights, and frozen
-// panes.
+// (including shared-formula translation on read and compression on write), the
+// 1904 date-system flag, defined names, table definitions (`xl/tables/*.xml`),
+// cell styles/number formats, merged cells, custom column widths and row
+// heights, and frozen panes.
 //
-// Imported xl/styles.xml is written back verbatim, so fonts, fills, borders,
-// and number formats survive without being modeled; only the number-format
-// code per style index is exposed. Not handled: calcChain, charts/pivots/
-// images/comments/VBA, table styles/filters beyond the table definition,
-// unknown-part passthrough, 3D references, and structural edits. Formulas the
-// engine cannot compile (including unresolvable shared groups) fall back to
-// their cached value on read.
+// Worksheet parts are decoded with a streaming XML token reader instead of a
+// full DOM, and each sheet is parsed once for shared-formula masters and
+// metadata plus once for cell application. Imported xl/styles.xml is written
+// back verbatim, so fonts, fills, borders, and number formats survive without
+// being modeled; only the number-format code per style index is exposed.
+// Unknown ZIP parts, content types, relationships, and raw unknown
+// worksheet/workbook elements are preserved through engine.PackageExtras,
+// _xHHHH_ escapes and future-function prefixes round-trip, and calcChain.xml
+// is omitted so Excel regenerates it. Table parts are regenerated from the
+// workbook table model. Not handled: authoring brand-new styles, 3D
+// references, and data-table what-if formula elements. Formulas the engine
+// cannot compile (including unresolvable shared groups) fall back to their
+// cached value on read.
 package xlsx
 
 import (

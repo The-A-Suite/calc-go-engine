@@ -44,6 +44,10 @@ func NumberWidth(x float64, pattern string, width int) (string, error) {
 }
 
 func formatNumber(x float64, pattern string, width int) (string, error) {
+	return formatNumberSep(x, pattern, width, ".", ",")
+}
+
+func formatNumberSep(x float64, pattern string, width int, decimalSep, groupSep string) (string, error) {
 	if strings.EqualFold(pattern, "General") {
 		return General(x), nil
 	}
@@ -72,7 +76,7 @@ func formatNumber(x float64, pattern string, width int) (string, error) {
 		return "", err
 	} else if ok {
 		v := math.Abs(x)
-		out := fs.render(v)
+		out := fs.renderSep(v, groupSep)
 		if autoSign && v != 0 {
 			out = "-" + out
 		}
@@ -98,12 +102,12 @@ func formatNumber(x float64, pattern string, width int) (string, error) {
 	var body string
 	rendersZero := v == 0
 	if ns.sci {
-		body = ns.renderScientific(v)
+		body = ns.renderScientificSep(v, decimalSep, groupSep)
 	} else {
 		decimals := countPlaceholders(ns.fracPat)
 		v = roundHalfAway(v, decimals)
 		rendersZero = v == 0
-		body = ns.renderBody(v, decimals)
+		body = ns.renderBodySep(v, decimals, decimalSep, groupSep)
 	}
 
 	sign := ""
@@ -383,7 +387,13 @@ func roundHalfAway(v float64, decimals int) float64 {
 	return xnum.RoundHalfAway(v, decimals)
 }
 
-func (s numSection) renderBody(v float64, decimals int) string {
+func (s numSection) renderBodySep(v float64, decimals int, decimalSep, groupSep string) string {
+	if decimalSep == "" {
+		decimalSep = "."
+	}
+	if groupSep == "" {
+		groupSep = ","
+	}
 	formatted := strconv.FormatFloat(v, 'f', decimals, 64)
 	intDigits, fracDigits := formatted, ""
 	if dot := strings.IndexByte(formatted, '.'); dot >= 0 {
@@ -398,19 +408,19 @@ func (s numSection) renderBody(v float64, decimals int) string {
 		intDigits = strings.Repeat("0", required-len(intDigits)) + intDigits
 	}
 	if s.grouping {
-		intDigits = groupThousands(intDigits)
+		intDigits = groupThousandsSep(intDigits, groupSep)
 	}
 
 	var b strings.Builder
 	b.WriteString(intDigits)
 	if s.seenDot {
-		b.WriteByte('.')
+		b.WriteString(decimalSep)
 	}
 	b.WriteString(renderFractionDigits(s.fracPat, fracDigits))
 	return b.String()
 }
 
-func (s numSection) renderScientific(v float64) string {
+func (s numSection) renderScientificSep(v float64, decimalSep, groupSep string) string {
 	decimals := countPlaceholders(s.fracPat)
 	intDigits := len(s.intPat)
 	if intDigits < 1 {
@@ -430,7 +440,7 @@ func (s numSection) renderScientific(v float64) string {
 			mant /= limit
 		}
 	}
-	body := s.renderBody(mant, decimals)
+	body := s.renderBodySep(mant, decimals, decimalSep, groupSep)
 
 	sign := ""
 	if exp < 0 {
@@ -488,9 +498,12 @@ func renderFractionDigits(pat, digits string) string {
 	return b.String()
 }
 
-func groupThousands(s string) string {
+func groupThousandsSep(s, sep string) string {
 	if len(s) <= 3 {
 		return s
+	}
+	if sep == "" {
+		sep = ","
 	}
 	var b strings.Builder
 	first := len(s) % 3
@@ -499,7 +512,7 @@ func groupThousands(s string) string {
 	}
 	for i := first; i < len(s); i += 3 {
 		if b.Len() > 0 {
-			b.WriteByte(',')
+			b.WriteString(sep)
 		}
 		b.WriteString(s[i : i+3])
 	}

@@ -8,6 +8,22 @@ import (
 
 // SpillRange implements formula.SpillResolver for the live workbook source.
 // CSE array formulas also expose their fixed footprint to the `#` operator.
+// SpillBlocker reports the cell blocking anchor's spilled array when anchor
+// holds #SPILL!. It returns false when anchor is not a blocked spill anchor.
+func (wb *Workbook) SpillBlocker(anchor cell.Coord) (cell.Coord, bool) {
+	wb.mu.Lock()
+	defer wb.mu.Unlock()
+	blocker, ok := wb.spillBlockers[anchor]
+	return blocker, ok
+}
+
+// SpillBlocker reports the blocking cell for a blocked spill anchor from the
+// snapshot.
+func (s *Snapshot) SpillBlocker(anchor cell.Coord) (cell.Coord, bool) {
+	blocker, ok := s.SpillBlockers[anchor]
+	return blocker, ok
+}
+
 func (s liveSource) SpillRange(c cell.Coord) (formula.RangeRect, bool) {
 	if rec, ok := s.wb.spills[c]; ok {
 		return rec.rect, true
@@ -36,8 +52,10 @@ func (wb *Workbook) isGhostLocked(c cell.Coord) bool {
 }
 
 // clearSpillLocked removes the spill owned by anchor and clears its ghost
-// cells back to Empty.
+// cells back to Empty. Cells now owned by another active CSE array footprint or
+// spill record only lose their ghost bit so the other record's value survives.
 func (wb *Workbook) clearSpillLocked(anchor cell.Coord) {
+	delete(wb.spillBlockers, anchor)
 	rec, ok := wb.spills[anchor]
 	if !ok {
 		return
@@ -55,8 +73,26 @@ func (wb *Workbook) clearSpillLocked(anchor cell.Coord) {
 				continue
 			}
 			tw := wb.tileForWrite(coord)
-			if tw.IsGhost(coord.Row(), coord.Col()) {
-				tw.ClearGhost(coord.Row(), coord.Col())
+			if !tw.IsGhost(coord.Row(), coord.Col()) {
+				continue
+			}
+			tw.ClearGhost(coord.Row(), coord.Col())
+			ownedElsewhere := false
+			for other, ar := range wb.arrayRects {
+				if other != anchor && coordInRect(coord, ar) {
+					ownedElsewhere = true
+					break
+				}
+			}
+			if !ownedElsewhere {
+				for other, otherRec := range wb.spills {
+					if other != anchor && coordInRect(coord, otherRec.rect) {
+						ownedElsewhere = true
+						break
+					}
+				}
+			}
+			if !ownedElsewhere {
 				tw.Set(coord.Row(), coord.Col(), cell.NewEmpty())
 			}
 		}
@@ -65,6 +101,9 @@ func (wb *Workbook) clearSpillLocked(anchor cell.Coord) {
 
 // writeGhostLocked writes a ghost cell value and marks it as spill-owned.
 func (wb *Workbook) writeGhostLocked(coord cell.Coord, v cell.CellValue) {
+	if v.Type == cell.TypeNumber {
+		v = wb.applyPrecisionLocked(coord, v)
+	}
 	tw := wb.tileForWrite(coord)
 	tw.Set(coord.Row(), coord.Col(), v)
 	tw.SetGhost(coord.Row(), coord.Col())
@@ -83,7 +122,9 @@ func normalizeStored(v cell.CellValue) cell.CellValue {
 // commitScalarLocked stores a scalar formula result at anchor, clearing any
 // previous spill footprint.
 func (wb *Workbook) commitScalarLocked(anchor cell.Coord, v cell.CellValue) {
-	wb.clearSpillLocked(anchor)
+	if len(wb.spills) > 0 || len(wb.spillBlockers) > 0 {
+		wb.clearSpillLocked(anchor)
+	}
 	switch v.Type {
 	case cell.TypeLambda:
 		v = cell.NewError(cell.ErrValue)
@@ -115,6 +156,7 @@ func (wb *Workbook) commitArrayLocked(anchor cell.Coord, rows, cols int, data []
 	r2 := int64(anchor.Row()) + int64(rows) - 1
 	c2 := int64(anchor.Col()) + int64(cols) - 1
 	if r2 >= int64(cell.MaxRows) || c2 >= int64(cell.MaxCols) {
+		delete(wb.spillBlockers, anchor)
 		wb.setCellValueLocked(anchor, cell.NewError(cell.ErrSpill))
 		return
 	}
@@ -125,6 +167,8 @@ func (wb *Workbook) commitArrayLocked(anchor cell.Coord, rows, cols int, data []
 	}
 
 	blocked := false
+	var blocker cell.Coord
+	hasBlocker := false
 	var evict []cell.Coord
 	for other, rec := range wb.spills {
 		if other == anchor || !rectsIntersect(rect, rec.rect) {
@@ -132,11 +176,17 @@ func (wb *Workbook) commitArrayLocked(anchor cell.Coord, rows, cols int, data []
 		}
 		if other < anchor {
 			blocked = true
+			blocker = other
+			hasBlocker = true
 			break
 		}
 		evict = append(evict, other)
 	}
 	if blocked {
+		delete(wb.spillBlockers, anchor)
+		if hasBlocker {
+			wb.spillBlockers[anchor] = blocker
+		}
 		wb.setCellValueLocked(anchor, cell.NewError(cell.ErrSpill))
 		return
 	}
@@ -151,6 +201,23 @@ func (wb *Workbook) commitArrayLocked(anchor cell.Coord, rows, cols int, data []
 			}
 			if _, isFormula := wb.formulas[coord]; isFormula {
 				blocked = true
+				blocker = coord
+				hasBlocker = true
+				break
+			}
+			// A CSE array footprint always blocks a spill, independent of
+			// whether its result has been committed yet in this wave.
+			inArrayRect := false
+			for _, ar := range wb.arrayRects {
+				if coordInRect(coord, ar) {
+					inArrayRect = true
+					break
+				}
+			}
+			if inArrayRect {
+				blocked = true
+				blocker = coord
+				hasBlocker = true
 				break
 			}
 			if v := wb.cellLocked(coord); v.Type != cell.TypeEmpty {
@@ -163,18 +230,26 @@ func (wb *Workbook) commitArrayLocked(anchor cell.Coord, rows, cols int, data []
 				}
 				if !ownedByEvict {
 					blocked = true
+					blocker = coord
+					hasBlocker = true
 					break
 				}
 			}
 		}
 	}
 	if blocked {
+		delete(wb.spillBlockers, anchor)
+		if hasBlocker {
+			wb.spillBlockers[anchor] = blocker
+		}
 		wb.setCellValueLocked(anchor, cell.NewError(cell.ErrSpill))
 		return
 	}
 
+	wb.blockSegmentsForRectLocked(rect)
 	for _, o := range evict {
 		wb.clearSpillLocked(o)
+		wb.spillBlockers[o] = anchor
 		wb.setCellValueLocked(o, cell.NewError(cell.ErrSpill))
 	}
 
@@ -189,25 +264,150 @@ func (wb *Workbook) commitArrayLocked(anchor cell.Coord, rows, cols int, data []
 		}
 		wb.writeGhostLocked(coord, val)
 	}
-	wb.spills[anchor] = &spillRecord{rect: rect}
+	var arrayHandle storage.Handle
+	if wb.durable != nil && len(data) > 0 {
+		copied := make([]cell.CellValue, len(data))
+		for i, v := range data {
+			copied[i] = normalizeStored(v)
+		}
+		arrayHandle = wb.durable.Alloc(&formula.ArrayMatrix{Rows: rows, Cols: cols, Data: copied})
+		if wb.spillSlabHandles == nil {
+			wb.spillSlabHandles = make(map[storage.Handle]struct{})
+		}
+		wb.spillSlabHandles[arrayHandle] = struct{}{}
+	}
+	wb.spills[anchor] = &spillRecord{rect: rect, arrayHandle: arrayHandle}
+}
+
+// passSnapshot captures pre-pass values for the formula nodes (in node order)
+// plus any spill/CSE/data-table footprint cells not in nodes.
+type passSnapshot struct {
+	nodes []cell.Coord
+	vals  []cell.CellValue
+	extra map[cell.Coord]cell.CellValue
+}
+
+// cellValsLocked reads the values of coords in order, reusing the last tile
+// pointer (and column segment) so sorted coordinate runs stay cache-local.
+func (wb *Workbook) cellValsLocked(coords []cell.Coord, out []cell.CellValue) {
+	var reader cellValueReader
+	reader.reset(wb)
+	for i, c := range coords {
+		out[i] = reader.at(c)
+	}
+}
+
+// cellValueReader reads cell values with single-entry tile and column-segment
+// caches for coordinate-ordered scans.
+type cellValueReader struct {
+	wb       *Workbook
+	tileKey  storage.TileKey
+	tile     *storage.Tile
+	tileGen  uint64
+	haveTile bool
+
+	hasSegs bool
+	segKey  storage.ColumnKey
+	segList []*storage.ColumnSegment
+	segLast *storage.ColumnSegment
+	segGen  uint64
+	haveSeg bool
+}
+
+func (r *cellValueReader) reset(wb *Workbook) {
+	r.wb = wb
+	r.hasSegs = len(wb.segments) > 0
+	r.haveTile = false
+	r.haveSeg = false
+	r.segGen = wb.segGen
+}
+
+func (r *cellValueReader) at(c cell.Coord) cell.CellValue {
+	if r.hasSegs {
+		ck := storage.ColumnKey{Sheet: c.Sheet(), Col: c.Col()}
+		if !r.haveSeg || r.segKey != ck || r.segGen != r.wb.segGen {
+			r.segKey = ck
+			r.segList = r.wb.segments[ck]
+			r.segGen = r.wb.segGen
+			r.segLast = nil
+			r.haveSeg = true
+		}
+		if len(r.segList) > 0 {
+			var seg *storage.ColumnSegment
+			row := c.Row()
+			if last := r.segLast; last != nil && last.ContainsRow(row) {
+				seg = last
+			} else if idx := findSegmentIndex(r.segList, row); idx >= 0 {
+				seg = r.segList[idx]
+				r.segLast = seg
+			}
+			if seg != nil {
+				j := seg.Index(row)
+				if seg.ValidMask[j>>6]&(uint64(1)<<uint(j&63)) != 0 {
+					return cell.NewNumber(seg.Values[j])
+				}
+				return cell.NewEmpty()
+			}
+		}
+	}
+	key := storage.MakeTileKey(c.Sheet(), c.Row(), c.Col())
+	if !r.haveTile || r.tileKey != key || r.tileGen != r.wb.tileGen {
+		r.tileKey = key
+		r.tile = r.wb.tiles[key]
+		r.tileGen = r.wb.tileGen
+		r.haveTile = true
+	}
+	if r.tile == nil {
+		return cell.NewEmpty()
+	}
+	return r.tile.Get(c.Row(), c.Col())
 }
 
 // passCellsLocked lists every cell whose value a recalculation pass can write:
 // formula cells, spill ghosts, and CSE array footprints.
-func (wb *Workbook) passCellsLocked(nodes []cell.Coord) map[cell.Coord]cell.CellValue {
-	out := make(map[cell.Coord]cell.CellValue, len(nodes))
+func (wb *Workbook) passCellsLocked(nodes []cell.Coord) passSnapshot {
+	return wb.passCellsIntoLocked(nodes, make([]cell.CellValue, len(nodes)))
+}
+
+// capturePassCellsLocked is passCellsLocked with a reused value buffer for
+// the wave's initial snapshot (valid until the next capture under wb.mu).
+func (wb *Workbook) capturePassCellsLocked(nodes []cell.Coord) passSnapshot {
+	buf := wb.initialValsBuf
+	if cap(buf) < len(nodes) {
+		buf = make([]cell.CellValue, len(nodes))
+	} else {
+		buf = buf[:len(nodes)]
+	}
+	wb.initialValsBuf = buf
+	return wb.passCellsIntoLocked(nodes, buf)
+}
+
+func (wb *Workbook) passCellsIntoLocked(nodes []cell.Coord, vals []cell.CellValue) passSnapshot {
+	ps := passSnapshot{
+		nodes: nodes,
+		vals:  vals,
+	}
+	wb.cellValsLocked(nodes, ps.vals)
+	if len(wb.spills) == 0 && len(wb.arrayRects) == 0 && len(wb.dataTables) == 0 {
+		return ps
+	}
+	nodeSet := make(map[cell.Coord]struct{}, len(nodes))
+	for _, c := range nodes {
+		nodeSet[c] = struct{}{}
+	}
+	extra := make(map[cell.Coord]cell.CellValue)
 	addRect := func(rect formula.RangeRect) {
 		for r := rect.R1; r <= rect.R2; r++ {
 			for c := rect.C1; c <= rect.C2; c++ {
 				coord := cell.MakeCoord(rect.Sheet, r, c)
-				if _, ok := out[coord]; !ok {
-					out[coord] = wb.cellLocked(coord)
+				if _, ok := nodeSet[coord]; ok {
+					continue
+				}
+				if _, ok := extra[coord]; !ok {
+					extra[coord] = wb.cellLocked(coord)
 				}
 			}
 		}
-	}
-	for _, c := range nodes {
-		out[c] = wb.cellLocked(c)
 	}
 	for _, rec := range wb.spills {
 		addRect(rec.rect)
@@ -215,7 +415,13 @@ func (wb *Workbook) passCellsLocked(nodes []cell.Coord) map[cell.Coord]cell.Cell
 	for _, rect := range wb.arrayRects {
 		addRect(rect)
 	}
-	return out
+	for _, dt := range wb.dataTables {
+		addRect(dt.bodyRect())
+	}
+	if len(extra) > 0 {
+		ps.extra = extra
+	}
+	return ps
 }
 
 // programReadsRect reports whether prog (including closure bodies) directly

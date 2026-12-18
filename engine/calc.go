@@ -18,27 +18,116 @@ type PatchCell struct {
 	New   cell.CellValue
 }
 
-// Patch is a deterministic, coordinate-sorted set of changes.
+// Patch is a deterministic, coordinate-sorted set of changes plus wave
+// metadata.
 type Patch struct {
-	Cells []PatchCell
+	SchemaVersion uint16
+	Epoch         uint64
+	DurationNs    int64
+	DirtyCount    int
+	EvalCount     int
+	Cells         []PatchCell
+}
+
+// RecalcPatch is the exported recalculation-diff type.
+type RecalcPatch = Patch
+
+// CellPatch is one changed cell in a RecalcPatch.
+type CellPatch = PatchCell
+
+// tileReadCache remembers the tile of the most recent cell read. Coordinate
+// runs from a single evaluation loop usually hit the same 64x64 tile, avoiding
+// a map lookup per operand. The cache is refreshed whenever a tile map entry
+// is replaced (tileGen changes).
+type tileReadCache struct {
+	key  storage.TileKey
+	tile *storage.Tile
+	gen  uint64
+	ok   bool
+
+	segKey  storage.ColumnKey
+	segList []*storage.ColumnSegment
+	segGen  uint64
+	segLast *storage.ColumnSegment
+	segOK   bool
 }
 
 // liveSource reads the mutable tile grid during a single-threaded calculation.
-type liveSource struct{ wb *Workbook }
+type liveSource struct {
+	wb    *Workbook
+	cache *tileReadCache
+}
 
-func (s liveSource) CellAt(c cell.Coord) cell.CellValue { return s.wb.cellLocked(c) }
+func (s liveSource) CellAt(c cell.Coord) cell.CellValue {
+	if s.cache != nil && len(s.wb.segments) > 0 {
+		ck := storage.ColumnKey{Sheet: c.Sheet(), Col: c.Col()}
+		if !s.cache.segOK || s.cache.segKey != ck || s.cache.segGen != s.wb.segGen {
+			s.cache.segKey = ck
+			s.cache.segList = s.wb.segments[ck]
+			s.cache.segGen = s.wb.segGen
+			s.cache.segLast = nil
+			s.cache.segOK = true
+		}
+		list := s.cache.segList
+		if len(list) > 0 {
+			row := c.Row()
+			var seg *storage.ColumnSegment
+			if last := s.cache.segLast; last != nil && last.ContainsRow(row) {
+				seg = last
+			} else if idx := findSegmentIndex(list, row); idx >= 0 {
+				seg = list[idx]
+				s.cache.segLast = seg
+			}
+			if seg != nil {
+				i := seg.Index(row)
+				if seg.ValidMask[i>>6]&(uint64(1)<<uint(i&63)) != 0 {
+					return cell.NewNumber(seg.Values[i])
+				}
+				return cell.NewEmpty()
+			}
+		}
+	}
+	key := storage.MakeTileKey(c.Sheet(), c.Row(), c.Col())
+	var t *storage.Tile
+	if s.cache != nil && s.cache.ok && s.cache.key == key && s.cache.gen == s.wb.tileGen {
+		t = s.cache.tile
+	} else {
+		t = s.wb.tiles[key]
+		if s.cache != nil {
+			s.cache.key = key
+			s.cache.tile = t
+			s.cache.gen = s.wb.tileGen
+			s.cache.ok = true
+		}
+	}
+	if t == nil {
+		return cell.NewEmpty()
+	}
+	return t.Get(c.Row(), c.Col())
+}
 
 // SheetID resolves a sheet name for INDIRECT's sheet-qualified text.
 func (s liveSource) SheetID(name string) (uint16, bool) { return s.wb.sheetIDLocked(name) }
 
 func (s liveSource) SheetCount() int { return len(s.wb.sheets) }
 
-func (s liveSource) FormulaText(c cell.Coord) (string, bool) {
-	id, ok := s.wb.formulas[c]
-	if !ok {
-		return "", false
+func (s liveSource) FileName() string { return s.wb.fileName }
+
+func (s liveSource) SheetName(sheet uint16) string {
+	if int(sheet) < len(s.wb.sheets) {
+		return s.wb.sheets[sheet].Name
 	}
-	return s.wb.in.Get(id), true
+	return ""
+}
+
+func (s liveSource) FormulaText(c cell.Coord) (string, bool) {
+	if id, ok := s.wb.formulas[c]; ok {
+		return s.wb.in.Get(id), true
+	}
+	if id, ok := s.wb.opaqueFormulas[c]; ok {
+		return s.wb.in.Get(id), true
+	}
+	return "", false
 }
 
 func (s liveSource) ColumnWidth(sheet uint16, col uint32) (float64, bool) {
@@ -52,6 +141,10 @@ func (s liveSource) CellFormat(c cell.Coord) string {
 		return s.wb.styleFormats[style]
 	}
 	return ""
+}
+
+func (s liveSource) RowHidden(sheet uint16, row uint32) bool {
+	return s.wb.sheetMeta[sheet].HiddenRows[row]
 }
 
 // RangeVersion combines the mutation versions of all tiles intersecting the
@@ -70,8 +163,10 @@ func (s liveSource) RangeVersion(sheet uint16, r1, c1, r2, c2 uint32) uint64 {
 	return h
 }
 
-// Calculate recalculates every formula cell in dependency order, publishing a
-// fresh snapshot and returning the changed cells.
+// Calculate recalculates every formula cell in dependency order and returns
+// the changed cells. Call PublishSnapshot to materialize an immutable snapshot
+// of the resulting state on demand; previously published snapshots stay
+// immutable via copy-on-write tiles and column segments.
 func (wb *Workbook) Calculate() (Patch, error) {
 	return wb.CalculateContext(context.Background())
 }
@@ -83,9 +178,22 @@ func (wb *Workbook) Calculate() (Patch, error) {
 func (wb *Workbook) CalculateContext(ctx context.Context) (Patch, error) {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	return wb.calculateLocked(ctx)
+}
+
+// calculateLocked performs a recalculation wave; callers must hold wb.mu.
+func (wb *Workbook) calculateLocked(ctx context.Context) (Patch, error) {
+	return wb.calculateLockedOpts(ctx, false)
+}
+
+// calculateLockedOpts recalculates the workbook, optionally skipping data
+// tables (CalcAutoExceptTables automatic waves defer them until
+// RecalculateTables or an explicit Calculate).
+func (wb *Workbook) calculateLockedOpts(ctx context.Context, skipTables bool) (Patch, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	startTime := time.Now()
 	if err := ctx.Err(); err != nil {
 		return Patch{}, err
 	}
@@ -98,44 +206,93 @@ func (wb *Workbook) CalculateContext(ctx context.Context) (Patch, error) {
 	var patch Patch
 	var nodes []cell.Coord
 	var staticAdj map[cell.Coord][]cell.Coord
-	if !wb.graphDirty && wb.staticAdjCache != nil {
-		nodes = wb.nodesCache
-		staticAdj = wb.staticAdjCache
+	var schedule []passTask
+	var partialComps [][]cell.Coord
+	partial := false
+
+	if wb.shouldFullRecalcLocked() {
+		var err error
+		nodes, staticAdj, err = wb.ensureFullGraphLocked()
+		if err != nil {
+			return patch, err
+		}
+		schedule = wb.staticSchedule
 	} else {
-		nodes = wb.sortedFormulaCells()
-		// Build the static precedence adjacency: adj[v] = formula cells v
-		// depends on. Cached until formulas, names, or tables change.
-		staticAdj = make(map[cell.Coord][]cell.Coord, len(nodes))
-		for _, c := range nodes {
-			prog := wb.programs[progKey{id: wb.formulas[c], sheet: c.Sheet()}]
-			if prog == nil {
-				return patch, fmt.Errorf("engine: missing compiled program for formula cell")
+		closure := wb.dirtyClosureLocked()
+		if closure.count > 0 {
+			if closure.count == len(wb.formulas) {
+				// Every formula is dirty: reuse the full cached graph/schedule.
+				var err error
+				nodes, staticAdj, err = wb.ensureFullGraphLocked()
+				if err != nil {
+					return patch, err
+				}
+				schedule = wb.staticSchedule
+			} else {
+				partial = true
+				nodes = closure.nodes()
+				sort.Slice(nodes, func(i, j int) bool { return nodes[i] < nodes[j] })
+				if _, _, err := wb.ensureFullGraphLocked(); err != nil {
+					return patch, err
+				}
+				// Restrict the static precedence graph to the dirty closure:
+				// clean formula precedents already hold correct values and
+				// impose no ordering constraint inside the partial wave.
+				staticAdj = make(map[cell.Coord][]cell.Coord, len(nodes))
+				for _, c := range nodes {
+					prec := wb.staticAdjCache[c]
+					if len(prec) == 0 {
+						continue
+					}
+					for _, dep := range prec {
+						if id, ok := closure.idx.formulaID[dep]; !ok || closure.idx.stamps[id] != closure.gen {
+							continue
+						}
+						staticAdj[c] = append(staticAdj[c], dep)
+					}
+				}
+				partialComps = stronglyConnected(nodes, staticAdj)
+				var err error
+				schedule, err = buildPassTasks(nodes, staticAdj, partialComps)
+				if err != nil {
+					return patch, err
+				}
+				if err := wb.fillScheduleProgramsLocked(schedule); err != nil {
+					return patch, err
+				}
 			}
-			staticAdj[c] = wb.precedentsLocked(c, prog)
 		}
-		if len(nodes) > 0 {
-			sched, err := buildPassTasks(nodes, staticAdj, stronglyConnected(nodes, staticAdj))
-			if err != nil {
-				return patch, err
-			}
-			wb.staticSchedule = sched
-		}
-		wb.staticAdjCache = staticAdj
-		wb.nodesCache = nodes
-		wb.graphDirty = false
 	}
 	if len(nodes) == 0 {
-		wb.publishLocked()
+		wb.clearDirtyLocked()
+		wb.finishCalcStatsLocked(newCalcAccounting(), nodes, 0, time.Since(startTime), false)
+		patch.SchemaVersion = statsSchemaVersion
+		patch.Epoch = wb.epoch
+		patch.DurationNs = time.Since(startTime).Nanoseconds()
 		return patch, nil
 	}
+	if len(wb.segDirtyCols) > 0 {
+		wb.promoteDirtyColumnsLocked()
+	}
+	if len(wb.formulas) > 0 {
+		wb.promoteReferencedColumnsLocked()
+	}
 	ws := wb.captureWaveStateLocked(nodes)
-	initial := ws.initial
 	var waveNow time.Time
 	if wb.clock != nil {
 		waveNow = wb.clock()
 	}
 	mainVM := wb.newCalcVM(ctx, waveNow)
 	mainVM.EnableLocalInterning()
+	acct := newCalcAccounting()
+	if partial {
+		for _, comp := range partialComps {
+			acct.noteSCC(len(comp))
+		}
+	} else if wb.staticMaxSCC > 0 {
+		acct.noteSCC(wb.staticMaxSCC)
+	}
+	passes := 0
 
 	// Dynamic references (OFFSET/INDIRECT) and dynamic array spill footprints
 	// are discovered while evaluating. Repeat passes with the accumulated
@@ -147,27 +304,49 @@ func (wb *Workbook) CalculateContext(ctx context.Context) (Patch, error) {
 		maxPasses = 8
 	}
 	for pass := 0; pass < maxPasses; pass++ {
+		passes++
 		if err := ctx.Err(); err != nil {
+			wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), true)
 			wb.rollbackWaveStateLocked(ws)
 			return Patch{}, err
 		}
-		adj := mergeAdjacency(staticAdj, dynamicAdj, nodes)
-		var comps [][]cell.Coord
-		if len(dynamicAdj) > 0 || wb.staticSchedule == nil {
+		adj := staticAdj
+		comps := partialComps
+		if len(dynamicAdj) > 0 || (comps == nil && schedule == nil) {
+			adj = mergeAdjacency(staticAdj, dynamicAdj, nodes)
 			comps = stronglyConnected(nodes, adj)
+			for _, comp := range comps {
+				acct.noteSCC(len(comp))
+			}
 		}
-		passBefore := initial
+		passBefore := ws.initial
 		if pass > 0 {
 			passBefore = wb.passCellsLocked(nodes)
 		}
 		nextDynamic := make(map[cell.Coord][]cell.Coord)
 
-		if err := wb.runPassLocked(ctx, nodes, adj, comps, dynamicAdj, nextDynamic, mainVM, waveNow); err != nil {
+		if err := wb.runPassLocked(ctx, nodes, adj, comps, schedule, dynamicAdj, nextDynamic, mainVM, waveNow, acct); err != nil {
+			wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), ctx.Err() != nil)
 			wb.rollbackWaveStateLocked(ws)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return Patch{}, ctxErr
 			}
 			return Patch{}, err
+		}
+		if !skipTables && len(wb.dataTables) > 0 {
+			if err := wb.computeDataTablesLocked(ctx, waveNow); err != nil {
+				wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), ctx.Err() != nil)
+				wb.rollbackWaveStateLocked(ws)
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return Patch{}, ctxErr
+				}
+				return Patch{}, err
+			}
+			for formulaCoord, dt := range wb.dataTables {
+				for _, dep := range wb.spillDependentsLocked(formulaCoord, dt.bodyRect(), nodes) {
+					addDynamicDep(nextDynamic, dep, formulaCoord)
+				}
+			}
 		}
 
 		// Formula cells that read a spill or CSE footprint depend on its anchor
@@ -183,56 +362,172 @@ func (wb *Workbook) CalculateContext(ctx context.Context) (Patch, error) {
 			}
 		}
 
-		changed := wb.passChangedLocked(passBefore)
-		depsChanged := !dynamicAdjEqual(dynamicAdj, nextDynamic)
-		dynamicAdj = nextDynamic
 		if len(nextDynamic) == 0 {
 			break
 		}
+		depsChanged := !dynamicAdjEqual(dynamicAdj, nextDynamic)
+		changed := false
+		if !depsChanged {
+			changed = wb.passChangedLocked(passBefore)
+		}
+		dynamicAdj = nextDynamic
 		if !changed && !depsChanged {
 			break
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), true)
 		wb.rollbackWaveStateLocked(ws)
 		return Patch{}, err
 	}
-
-	finalCoords := make(map[cell.Coord]struct{}, len(initial))
-	for c := range initial {
-		finalCoords[c] = struct{}{}
+	if partial && (wb.arraySeen || len(wb.spills) > 0 || len(wb.arrayRects) > 0) {
+		// A dirty formula started producing an array/spill footprint. Undo the
+		// partial wave and rerun the full graph so spill ghosts and dynamic
+		// ordering are discovered consistently.
+		wb.rollbackWaveStateLocked(ws)
+		wb.markAllDirtyLocked()
+		return wb.calculateLockedOpts(ctx, skipTables)
 	}
-	addFootprint := func(rect formula.RangeRect) {
-		for r := rect.R1; r <= rect.R2; r++ {
-			for c := rect.C1; c <= rect.C2; c++ {
-				finalCoords[cell.MakeCoord(rect.Sheet, r, c)] = struct{}{}
+	wb.clearDirtyLocked()
+	wb.promoteAfterWaveLocked()
+	wb.sweepDurableHandlesLocked()
+	duration := time.Since(startTime)
+	wb.finishCalcStatsLocked(acct, nodes, passes, duration, false)
+	patch.SchemaVersion = statsSchemaVersion
+	patch.Epoch = wb.epoch
+	patch.DurationNs = duration.Nanoseconds()
+	patch.DirtyCount = len(nodes)
+	patch.EvalCount = acct.cellsEvaluated
+
+	patch.Cells = make([]PatchCell, 0, len(nodes))
+	{
+		var reader cellValueReader
+		reader.reset(wb)
+		for i, c := range nodes {
+			final := reader.at(c)
+			old := ws.initial.vals[i]
+			if final != old {
+				patch.Cells = append(patch.Cells, PatchCell{Coord: c, Old: old, New: final})
 			}
 		}
 	}
-	for _, rec := range wb.spills {
-		addFootprint(rec.rect)
-	}
-	for _, rect := range wb.arrayRects {
-		addFootprint(rect)
-	}
-	for c := range finalCoords {
-		final := wb.cellLocked(c)
-		old, ok := initial[c]
-		if !ok {
-			old = cell.NewEmpty()
+	hasFootprints := ws.initial.extra != nil || len(wb.spills) > 0 || len(wb.arrayRects) > 0 || len(wb.dataTables) > 0
+	if hasFootprints {
+		seen := make(map[cell.Coord]struct{}, len(nodes)+len(ws.initial.extra))
+		for _, c := range nodes {
+			seen[c] = struct{}{}
 		}
-		if final != old {
-			patch.Cells = append(patch.Cells, PatchCell{Coord: c, Old: old, New: final})
+		for c, old := range ws.initial.extra {
+			seen[c] = struct{}{}
+			final := wb.cellLocked(c)
+			if final != old {
+				patch.Cells = append(patch.Cells, PatchCell{Coord: c, Old: old, New: final})
+			}
 		}
+		addFootprint := func(rect formula.RangeRect) {
+			for r := rect.R1; r <= rect.R2; r++ {
+				for cc := rect.C1; cc <= rect.C2; cc++ {
+					c := cell.MakeCoord(rect.Sheet, r, cc)
+					if _, ok := seen[c]; ok {
+						continue
+					}
+					seen[c] = struct{}{}
+					old := cell.NewEmpty()
+					if v, ok := ws.initial.extra[c]; ok {
+						old = v
+					}
+					final := wb.cellLocked(c)
+					if final != old {
+						patch.Cells = append(patch.Cells, PatchCell{Coord: c, Old: old, New: final})
+					}
+				}
+			}
+		}
+		for _, rec := range wb.spills {
+			addFootprint(rec.rect)
+		}
+		for _, rect := range wb.arrayRects {
+			addFootprint(rect)
+		}
+		for _, dt := range wb.dataTables {
+			addFootprint(dt.bodyRect())
+		}
+		sort.Slice(patch.Cells, func(i, j int) bool {
+			return patch.Cells[i].Coord < patch.Cells[j].Coord
+		})
 	}
-	sort.Slice(patch.Cells, func(i, j int) bool {
-		return patch.Cells[i].Coord < patch.Cells[j].Coord
-	})
 	if wb.in.NeedsSweep() {
 		wb.sweepInternerLocked(wb.epoch)
 	}
-	wb.publishLocked()
 	return patch, nil
+}
+
+// ensureFullGraphLocked builds (or returns cached) full-workbook precedence
+// adjacency and static pass schedule. It is shared by full waves and partial
+// waves that need precedents for their dirty subset.
+func (wb *Workbook) ensureFullGraphLocked() ([]cell.Coord, map[cell.Coord][]cell.Coord, error) {
+	if !wb.graphDirty && wb.staticAdjCache != nil {
+		return wb.nodesCache, wb.staticAdjCache, nil
+	}
+	nodes := wb.sortedFormulaCells()
+	adj := make(map[cell.Coord][]cell.Coord, len(nodes))
+	volatile := false
+	for _, c := range nodes {
+		prog := wb.programs[progKey{id: wb.formulas[c], sheet: c.Sheet()}]
+		if prog == nil {
+			return nil, nil, fmt.Errorf("engine: missing compiled program for formula cell")
+		}
+		if prog.Volatile {
+			volatile = true
+		}
+		adj[c] = wb.precedentsLocked(c, prog)
+	}
+	if !volatile {
+		for _, e := range wb.names {
+			if e.prog != nil && e.prog.Volatile {
+				volatile = true
+				break
+			}
+		}
+	}
+	wb.volatileFlag = volatile
+	wb.volatileKnown = true
+	if len(nodes) > 0 {
+		comps := stronglyConnected(nodes, adj)
+		sched, err := buildPassTasks(nodes, adj, comps)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := wb.fillScheduleProgramsLocked(sched); err != nil {
+			return nil, nil, err
+		}
+		wb.staticSchedule = sched
+		wb.staticMaxSCC = 0
+		for _, comp := range comps {
+			if len(comp) > wb.staticMaxSCC {
+				wb.staticMaxSCC = len(comp)
+			}
+		}
+	}
+	wb.staticAdjCache = adj
+	wb.nodesCache = nodes
+	colCounts := make(map[storage.ColumnKey]int)
+	for _, c := range nodes {
+		colCounts[storage.ColumnKey{Sheet: c.Sheet(), Col: c.Col()}]++
+	}
+	cols := make([]colCount, 0, len(colCounts))
+	for k, n := range colCounts {
+		cols = append(cols, colCount{key: k, n: n})
+	}
+	sort.Slice(cols, func(i, j int) bool {
+		if cols[i].key.Sheet != cols[j].key.Sheet {
+			return cols[i].key.Sheet < cols[j].key.Sheet
+		}
+		return cols[i].key.Col < cols[j].key.Col
+	})
+	wb.formulaCols = cols
+	wb.graphDirty = false
+	return nodes, adj, nil
 }
 
 // precedentsLocked returns the formula cells that a cell's program depends on,
@@ -318,25 +613,36 @@ func (wb *Workbook) setCellValueLocked(c cell.Coord, v cell.CellValue) bool {
 	if v.Type == cell.TypeNumber && v.Num == 0 {
 		v.Num = 0 // normalize -0.0
 	}
-	key := storage.MakeTileKey(c.Sheet(), c.Row(), c.Col())
-	t := wb.tiles[key]
-	var old cell.CellValue
-	if t != nil {
-		old = t.Get(c.Row(), c.Col())
+	if v.Type == cell.TypeNumber {
+		v = wb.applyPrecisionLocked(c, v)
 	}
+	key := storage.MakeTileKey(c.Sheet(), c.Row(), c.Col())
+	var t *storage.Tile
+	if wb.writeTile != nil && wb.writeTileKey == key && wb.writeTileGen == wb.tileGen {
+		t = wb.writeTile
+	} else {
+		t = wb.tiles[key]
+		if t == nil {
+			t = &storage.Tile{}
+			wb.tiles[key] = t
+			wb.tileGen++
+		} else if wb.shared[key] {
+			clone := *t
+			wb.tiles[key] = &clone
+			delete(wb.shared, key)
+			t = &clone
+			wb.tileGen++
+		}
+		wb.writeTileKey = key
+		wb.writeTile = t
+		wb.writeTileGen = wb.tileGen
+	}
+	old := t.Get(c.Row(), c.Col())
 	if old == v {
 		return false
 	}
-	if t == nil {
-		t = &storage.Tile{}
-		wb.tiles[key] = t
-	} else if wb.shared[key] {
-		clone := *t
-		wb.tiles[key] = &clone
-		delete(wb.shared, key)
-		t = &clone
-	}
 	t.Set(c.Row(), c.Col(), v)
+	wb.syncSegmentCellLocked(c, v)
 	return true
 }
 
@@ -383,17 +689,32 @@ func addDynamicDep(m map[cell.Coord][]cell.Coord, cellCoord, dep cell.Coord) {
 
 // passChangedLocked reports whether any cell writable during the pass changed
 // relative to its pre-pass snapshot.
-func (wb *Workbook) passChangedLocked(before map[cell.Coord]cell.CellValue) bool {
-	for coord, old := range before {
+func (wb *Workbook) passChangedLocked(before passSnapshot) bool {
+	for i, coord := range before.nodes {
+		if wb.cellLocked(coord) != before.vals[i] {
+			return true
+		}
+	}
+	for coord, old := range before.extra {
 		if wb.cellLocked(coord) != old {
 			return true
 		}
+	}
+	if len(wb.spills) == 0 && len(wb.arrayRects) == 0 && len(wb.dataTables) == 0 {
+		return false
+	}
+	lookup := make(map[cell.Coord]cell.CellValue, len(before.nodes)+len(before.extra))
+	for i, c := range before.nodes {
+		lookup[c] = before.vals[i]
+	}
+	for c, v := range before.extra {
+		lookup[c] = v
 	}
 	checkRect := func(rect formula.RangeRect) bool {
 		for r := rect.R1; r <= rect.R2; r++ {
 			for c := rect.C1; c <= rect.C2; c++ {
 				coord := cell.MakeCoord(rect.Sheet, r, c)
-				old, ok := before[coord]
+				old, ok := lookup[coord]
 				if !ok {
 					old = cell.NewEmpty()
 				}
@@ -411,6 +732,11 @@ func (wb *Workbook) passChangedLocked(before map[cell.Coord]cell.CellValue) bool
 	}
 	for _, rect := range wb.arrayRects {
 		if checkRect(rect) {
+			return true
+		}
+	}
+	for _, dt := range wb.dataTables {
+		if checkRect(dt.bodyRect()) {
 			return true
 		}
 	}
@@ -458,6 +784,10 @@ func stronglyConnected(nodes []cell.Coord, adj map[cell.Coord][]cell.Coord) [][]
 	index := make(map[cell.Coord]int, len(nodes))
 	low := make(map[cell.Coord]int, len(nodes))
 	onStack := make(map[cell.Coord]bool, len(nodes))
+	inNodes := make(map[cell.Coord]bool, len(nodes))
+	for _, n := range nodes {
+		inNodes[n] = true
+	}
 	var stack []cell.Coord
 	next := 0
 	var comps [][]cell.Coord
@@ -484,6 +814,9 @@ func stronglyConnected(nodes []cell.Coord, adj map[cell.Coord][]cell.Coord) [][]
 			if top.ei < len(adj[v]) {
 				w := adj[v][top.ei]
 				top.ei++
+				if !inNodes[w] {
+					continue
+				}
 				if _, seen := index[w]; !seen {
 					index[w] = next
 					low[w] = next

@@ -18,8 +18,16 @@ func BenchmarkLinearChain_100k(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	if _, err := wb.Calculate(); err != nil {
+		b.Fatal(err)
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		// Dirty the head of the chain so every iteration evaluates the full
+		// 100k-cell dirty closure.
+		if err := wb.SetValue(at(0, 0), cell.NewNumber(float64(i%100+1))); err != nil {
+			b.Fatal(err)
+		}
 		if _, err := wb.Calculate(); err != nil {
 			b.Fatal(err)
 		}
@@ -36,8 +44,14 @@ func BenchmarkFanOut_100k(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	if _, err := wb.Calculate(); err != nil {
+		b.Fatal(err)
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		if err := wb.SetValue(at(0, 0), cell.NewNumber(float64(i%100+2))); err != nil {
+			b.Fatal(err)
+		}
 		if _, err := wb.Calculate(); err != nil {
 			b.Fatal(err)
 		}
@@ -54,8 +68,14 @@ func BenchmarkColumnarSum_1M(b *testing.B) {
 	if err := wb.SetFormula(at(0, 1), "=SUM(A1:A1000000)"); err != nil {
 		b.Fatal(err)
 	}
+	if _, err := wb.Calculate(); err != nil {
+		b.Fatal(err)
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		if err := wb.SetValue(at(0, 0), cell.NewNumber(float64(i%100+1))); err != nil {
+			b.Fatal(err)
+		}
 		if _, err := wb.Calculate(); err != nil {
 			b.Fatal(err)
 		}
