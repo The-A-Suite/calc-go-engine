@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "stats"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "stats",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -474,98 +475,98 @@
       "id": "sum-f",
       "formula": "=SUM(F1:F5)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "sum-literals",
       "formula": "=SUM(1,2,3,4,5)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "average-f",
       "formula": "=AVERAGE(F1:F5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "average-literals",
       "formula": "=AVERAGE(1,2,3,4,5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "min-f",
       "formula": "=MIN(F1:F5)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "min-literals",
       "formula": "=MIN(1,2,3,4,5)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "max-f",
       "formula": "=MAX(F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "max-literals",
       "formula": "=MAX(1,2,3,4,5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "count-f",
       "formula": "=COUNT(F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "count-literals",
       "formula": "=COUNT(1,2,3,4,5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "counta-f",
       "formula": "=COUNTA(F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "counta-literals",
       "formula": "=COUNTA(1,2,3,4,5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "median-f",
       "formula": "=MEDIAN(F1:F5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "median-literals",
       "formula": "=MEDIAN(1,2,3,4,5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
@@ -586,42 +587,42 @@
       "id": "var-p-f",
       "formula": "=VAR.P(F1:F5)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "var-p-literals",
       "formula": "=VAR.P(1,2,3,4,5)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "stdev-s-f",
       "formula": "=STDEV.S(F1:F5)",
       "kind": "number",
-      "number": 1.58113883008419,
+      "number": 1.5811388300841898,
       "tolerance": 1e-12
     },
     {
       "id": "stdev-s-literals",
       "formula": "=STDEV.S(1,2,3,4,5)",
       "kind": "number",
-      "number": 1.58113883008419,
+      "number": 1.5811388300841898,
       "tolerance": 1e-12
     },
     {
       "id": "stdev-p-f",
       "formula": "=STDEV.P(F1:F5)",
       "kind": "number",
-      "number": 1.4142135623731,
+      "number": 1.4142135623730951,
       "tolerance": 1e-12
     },
     {
       "id": "stdev-p-literals",
       "formula": "=STDEV.P(1,2,3,4,5)",
       "kind": "number",
-      "number": 1.4142135623731,
+      "number": 1.4142135623730951,
       "tolerance": 1e-12
     },
     {
@@ -642,112 +643,112 @@
       "id": "devsq-f",
       "formula": "=DEVSQ(F1:F5)",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "devsq-literals",
       "formula": "=DEVSQ(1,2,3,4,5)",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "mode-sngl-dupes",
       "formula": "=MODE.SNGL(1,2,2,3,3)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "max-dupes",
       "formula": "=MAX(1,2,2,3,3)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "min-dupes",
       "formula": "=MIN(1,2,2,3,3)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "average-ignore-text",
       "formula": "=AVERAGE(F1:F5,X1:X5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "count-ignore-text",
       "formula": "=COUNT(X1:X5)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "counta-text",
       "formula": "=COUNTA(X1:X5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "countblank-z",
       "formula": "=COUNTBLANK(Z1:Z5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countblank-full",
       "formula": "=COUNTBLANK(F1:F5)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "large-first",
       "formula": "=LARGE(F1:F5,1)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "large-third",
       "formula": "=LARGE(F1:F5,3)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "small-first",
       "formula": "=SMALL(F1:F5,1)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "small-second",
       "formula": "=SMALL(F1:F5,2)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "percentile-inc",
       "formula": "=PERCENTILE.INC(F1:F5,0.25)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "percentile-inc-med",
       "formula": "=PERCENTILE.INC(F1:F5,0.5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
@@ -768,35 +769,35 @@
       "id": "quartile-inc-1",
       "formula": "=QUARTILE.INC(F1:F5,0)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "quartile-inc-2",
       "formula": "=QUARTILE.INC(F1:F5,1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "quartile-inc-3",
       "formula": "=QUARTILE.INC(F1:F5,2)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "quartile-inc-4",
       "formula": "=QUARTILE.INC(F1:F5,3)",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "quartile-inc-5",
       "formula": "=QUARTILE.INC(F1:F5,4)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
@@ -810,21 +811,21 @@
       "id": "rank-eq-asc",
       "formula": "=RANK.EQ(3,F1:F5,1)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "rank-eq-desc",
       "formula": "=RANK.EQ(3,F1:F5,0)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "rank-avg",
       "formula": "=RANK.AVG(3,F1:F5,1)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
@@ -838,7 +839,7 @@
       "id": "rank-eq-dupes",
       "formula": "=RANK.EQ(4,V1:V5,1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -852,7 +853,7 @@
       "id": "correl",
       "formula": "=CORREL(F1:F5,V1:V5)",
       "kind": "number",
-      "number": 0.774596669241483,
+      "number": 0.7745966692414833,
       "tolerance": 1e-12
     },
     {
@@ -887,7 +888,7 @@
       "id": "rsq",
       "formula": "=RSQ(V1:V5,F1:F5)",
       "kind": "number",
-      "number": 0.6,
+      "number": 0.6000000000000001,
       "tolerance": 1e-12
     },
     {
@@ -901,28 +902,28 @@
       "id": "mode-sngl-range",
       "formula": "=MODE.SNGL(V1:V5)",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "mode-sngl-text-free",
       "formula": "=MODE.SNGL(5,5,5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "var-s-range-vi",
       "formula": "=VAR.S(V1:W1)",
       "kind": "number",
-      "number": 32.0,
+      "number": 32,
       "tolerance": 1e-12
     },
     {
       "id": "stdev-s-range",
       "formula": "=STDEV.S(V1:V5)",
       "kind": "number",
-      "number": 1.22474487139159,
+      "number": 1.224744871391589,
       "tolerance": 1e-12
     },
     {
@@ -936,7 +937,7 @@
       "id": "stdev-p-range",
       "formula": "=STDEV.P(V1:V5)",
       "kind": "number",
-      "number": 1.09544511501033,
+      "number": 1.0954451150103321,
       "tolerance": 1e-12
     },
     {
@@ -950,7 +951,7 @@
       "id": "devsq-range",
       "formula": "=DEVSQ(V1:V5)",
       "kind": "number",
-      "number": 6.0,
+      "number": 6,
       "tolerance": 1e-12
     },
     {

@@ -348,30 +348,31 @@ func builtinLookup(vm *VM, args []Value) cell.CellValue {
 }
 
 // builtinIndex implements INDEX(array, row_num, [column_num]) for 1-D and 2-D
-// references. Whole-row/column (0 index) forms need dynamic arrays and are
-// rejected with #VALUE! until spills land.
-func builtinIndex(vm *VM, args []Value) cell.CellValue {
+// values and references. A zero row/column on a reference returns a reference
+// to the whole column/row (recorded as a dynamic dependency); on an array
+// value it returns the corresponding sub-array.
+func builtinIndex(vm *VM, args []Value) Value {
 	if args[0].Ref == nil && vm.isArrayValue(args[0].Val) {
 		arr := vm.arrayOf(args[0].Val)
 		if arr == nil {
-			return cell.NewError(cell.ErrValue)
+			return Value{Val: cell.NewError(cell.ErrValue)}
 		}
 		row, errv := vm.intArg(args[1])
 		if errv != nil {
-			return *errv
+			return Value{Val: *errv}
 		}
 		if row < 0 {
-			return cell.NewError(cell.ErrValue)
+			return Value{Val: cell.NewError(cell.ErrValue)}
 		}
 		col := 0
 		if len(args) >= 3 {
 			c, errv := vm.intArg(args[2])
 			if errv != nil {
-				return *errv
+				return Value{Val: *errv}
 			}
 			col = c
 			if col < 0 {
-				return cell.NewError(cell.ErrValue)
+				return Value{Val: cell.NewError(cell.ErrValue)}
 			}
 		} else {
 			switch {
@@ -380,43 +381,56 @@ func builtinIndex(vm *VM, args []Value) cell.CellValue {
 			case arr.Cols == 1:
 				col = 1
 			default:
-				return cell.NewError(cell.ErrValue)
+				return Value{Val: cell.NewError(cell.ErrValue)}
 			}
 		}
-		if row == 0 || col == 0 {
-			return cell.NewError(cell.ErrValue)
-		}
 		if row > arr.Rows || col > arr.Cols {
-			return cell.NewError(cell.ErrRef)
+			return Value{Val: cell.NewError(cell.ErrRef)}
 		}
-		return arr.Data[(row-1)*arr.Cols+(col-1)]
+		switch {
+		case row == 0 && col == 0:
+			data := make([]cell.CellValue, len(arr.Data))
+			copy(data, arr.Data)
+			return Value{Val: vm.newArray(arr.Rows, arr.Cols, data)}
+		case row == 0:
+			data := make([]cell.CellValue, arr.Rows)
+			for r := 0; r < arr.Rows; r++ {
+				data[r] = arr.Data[r*arr.Cols+col-1]
+			}
+			return Value{Val: vm.newArray(arr.Rows, 1, data)}
+		case col == 0:
+			data := make([]cell.CellValue, arr.Cols)
+			copy(data, arr.Data[(row-1)*arr.Cols:row*arr.Cols])
+			return Value{Val: vm.newArray(1, arr.Cols, data)}
+		}
+		return Value{Val: arr.Data[(row-1)*arr.Cols+(col-1)]}
 	}
 	if args[0].Ref == nil {
 		row, errv := vm.intArg(args[1])
 		if errv != nil {
-			return *errv
+			return Value{Val: *errv}
 		}
 		col := 1
 		if len(args) >= 3 {
 			c, errv := vm.intArg(args[2])
 			if errv != nil {
-				return *errv
+				return Value{Val: *errv}
 			}
 			col = c
 		}
 		if row != 1 || col != 1 {
-			return cell.NewError(cell.ErrRef)
+			return Value{Val: cell.NewError(cell.ErrRef)}
 		}
-		return vm.scalar(args[0])
+		return Value{Val: vm.scalar(args[0])}
 	}
 
 	rect := *args[0].Ref
 	row, errv := vm.intArg(args[1])
 	if errv != nil {
-		return *errv
+		return Value{Val: *errv}
 	}
 	if row < 0 {
-		return cell.NewError(cell.ErrValue)
+		return Value{Val: cell.NewError(cell.ErrValue)}
 	}
 
 	height := int(rect.R2-rect.R1) + 1
@@ -426,11 +440,11 @@ func builtinIndex(vm *VM, args []Value) cell.CellValue {
 	if len(args) >= 3 {
 		c, errv := vm.intArg(args[2])
 		if errv != nil {
-			return *errv
+			return Value{Val: *errv}
 		}
 		col = c
 		if col < 0 {
-			return cell.NewError(cell.ErrValue)
+			return Value{Val: cell.NewError(cell.ErrValue)}
 		}
 	} else {
 		switch {
@@ -439,25 +453,35 @@ func builtinIndex(vm *VM, args []Value) cell.CellValue {
 		case width == 1:
 			col = 1
 		default:
-			return cell.NewError(cell.ErrValue) // whole-row result needs spills
-		}
-	}
-	if col == 0 {
-		if width == 1 {
-			col = 1
-		} else {
-			return cell.NewError(cell.ErrValue) // whole-row result needs spills
-		}
-	}
-	if row == 0 {
-		if height == 1 {
-			row = 1
-		} else {
-			return cell.NewError(cell.ErrValue) // whole-column result needs spills
+			return Value{Val: cell.NewError(cell.ErrValue)}
 		}
 	}
 	if row > height || col > width {
-		return cell.NewError(cell.ErrRef)
+		return Value{Val: cell.NewError(cell.ErrRef)}
 	}
-	return vm.src.CellAt(cell.MakeCoord(rect.Sheet, rect.R1+uint32(row-1), rect.C1+uint32(col-1)))
+	if col == 0 && width == 1 {
+		col = 1
+	}
+	if row == 0 && height == 1 {
+		row = 1
+	}
+	switch {
+	case row == 0 && col == 0:
+		return Value{Ref: &rect}
+	case row == 0:
+		r := RangeRect{
+			Sheet: rect.Sheet,
+			R1:    rect.R1, R2: rect.R2,
+			C1: rect.C1 + uint32(col-1), C2: rect.C1 + uint32(col-1),
+		}
+		return Value{Ref: &r}
+	case col == 0:
+		r := RangeRect{
+			Sheet: rect.Sheet,
+			R1:    rect.R1 + uint32(row-1), R2: rect.R1 + uint32(row-1),
+			C1: rect.C1, C2: rect.C2,
+		}
+		return Value{Ref: &r}
+	}
+	return Value{Val: vm.src.CellAt(cell.MakeCoord(rect.Sheet, rect.R1+uint32(row-1), rect.C1+uint32(col-1)))}
 }

@@ -1,12 +1,11 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-13",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "argumentSeparator": "en-US comma in formulas; LibreOffice evaluated with semicolon",
-    "excluded": "Cases where LibreOffice diverges from documented Excel semantics remain hand tests until the Excel VM regenerates the corpus."
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -155,55 +154,55 @@
       "id": "hlookup-exact",
       "formula": "=HLOOKUP(2,M1:O3,2,FALSE)",
       "kind": "number",
-      "number": 20.0
+      "number": 20
     },
     {
       "id": "hlookup-approx",
       "formula": "=HLOOKUP(2.5,M1:O3,2,TRUE)",
       "kind": "number",
-      "number": 20.0
+      "number": 20
     },
     {
       "id": "vlookup",
       "formula": "=VLOOKUP(10,M1:N3,2,FALSE)",
       "kind": "number",
-      "number": 20.0
+      "number": 20
     },
     {
       "id": "index",
       "formula": "=INDEX(M1:O3,2,2)",
       "kind": "number",
-      "number": 20.0
+      "number": 20
     },
     {
       "id": "match",
       "formula": "=MATCH(10,M1:M3,0)",
       "kind": "number",
-      "number": 2.0
+      "number": 2
     },
     {
       "id": "rows",
       "formula": "=ROWS(M1:O3)",
       "kind": "number",
-      "number": 3.0
+      "number": 3
     },
     {
       "id": "columns",
       "formula": "=COLUMNS(M1:O3)",
       "kind": "number",
-      "number": 3.0
+      "number": 3
     },
     {
       "id": "row",
       "formula": "=ROW(M2)",
       "kind": "number",
-      "number": 2.0
+      "number": 2
     },
     {
       "id": "column",
       "formula": "=COLUMN(N1)",
       "kind": "number",
-      "number": 14.0
+      "number": 14
     },
     {
       "id": "address",
@@ -215,13 +214,13 @@
       "id": "offset",
       "formula": "=OFFSET(M1,1,1)",
       "kind": "number",
-      "number": 20.0
+      "number": 20
     },
     {
       "id": "indirect",
       "formula": "=INDIRECT(\"N2\")",
       "kind": "number",
-      "number": 20.0
+      "number": 20
     }
   ]
 }

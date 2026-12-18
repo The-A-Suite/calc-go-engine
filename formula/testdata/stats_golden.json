@@ -1,12 +1,11 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-13",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "argumentSeparator": "en-US comma in formulas; LibreOffice evaluated with ';'",
-    "excluded": "Cases where LibreOffice diverges from documented Excel semantics (e.g. no-number aggregates, out-of-range k) are covered by hand tests and await Excel goldens."
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -62,7 +61,7 @@
       "id": "median-odd",
       "formula": "=MEDIAN(1,2,3)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -76,14 +75,14 @@
       "id": "mode-first-tie",
       "formula": "=MODE.SNGL(3,3,2,2)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "mode-tie",
       "formula": "=MODE.SNGL(1,2,2,3,3)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -118,7 +117,7 @@
       "id": "stdev-p-single",
       "formula": "=STDEV.P(5)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
@@ -132,28 +131,28 @@
       "id": "large-2",
       "formula": "=LARGE(B1:B4,2)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "small-2",
       "formula": "=SMALL(B1:B4,2)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "rank-desc",
       "formula": "=RANK.EQ(3,B1:B4)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "rank-asc",
       "formula": "=RANK.EQ(3,B1:B4,1)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {

@@ -13,8 +13,8 @@ import (
 
 // goldenFixture follows the TEST-ORACLE fixture shape
 // ({id, inputs, expected, meta}) documented in docs/TEST-ORACLE.md. Fixtures
-// are consumed on every platform; only the generator (LibreOffice headless
-// today, the Excel VM for the final gate) needs the oracle application.
+// are consumed on every platform; only the generator (desktop Microsoft Excel
+// in the Windows VM via tools/oracle) needs the oracle application.
 type goldenFixture struct {
 	Meta   map[string]any `json:"meta"`
 	Layout []goldenLayout `json:"layout"`

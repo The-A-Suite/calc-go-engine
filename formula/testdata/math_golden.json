@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "math"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "math",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -488,21 +489,21 @@
       "id": "round-2",
       "formula": "=ROUND(2.5,0)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "round-3",
       "formula": "=ROUND(-2.5,0)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "round-4",
       "formula": "=ROUND(1234.5678,-2)",
       "kind": "number",
-      "number": 1200.0,
+      "number": 1200,
       "tolerance": 1e-12
     },
     {
@@ -516,35 +517,35 @@
       "id": "roundup-0",
       "formula": "=ROUNDUP(2.345,2)",
       "kind": "number",
-      "number": 2.35,
+      "number": 2.3499999999999996,
       "tolerance": 1e-12
     },
     {
       "id": "roundup-1",
       "formula": "=ROUNDUP(-2.345,2)",
       "kind": "number",
-      "number": -2.35,
+      "number": -2.3499999999999996,
       "tolerance": 1e-12
     },
     {
       "id": "roundup-2",
       "formula": "=ROUNDUP(2.5,0)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "roundup-3",
       "formula": "=ROUNDUP(-2.5,0)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "roundup-4",
       "formula": "=ROUNDUP(1234.5678,-2)",
       "kind": "number",
-      "number": 1300.0,
+      "number": 1300,
       "tolerance": 1e-12
     },
     {
@@ -572,21 +573,21 @@
       "id": "rounddown-2",
       "formula": "=ROUNDDOWN(2.5,0)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "rounddown-3",
       "formula": "=ROUNDDOWN(-2.5,0)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "rounddown-4",
       "formula": "=ROUNDDOWN(1234.5678,-2)",
       "kind": "number",
-      "number": 1200.0,
+      "number": 1200,
       "tolerance": 1e-12
     },
     {
@@ -614,21 +615,21 @@
       "id": "trunc-2",
       "formula": "=TRUNC(2.5,0)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "trunc-3",
       "formula": "=TRUNC(-2.5,0)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "trunc-4",
       "formula": "=TRUNC(1234.5678,-2)",
       "kind": "number",
-      "number": 1200.0,
+      "number": 1200,
       "tolerance": 1e-12
     },
     {
@@ -642,14 +643,14 @@
       "id": "int-2-5",
       "formula": "=INT(2.5)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "sign-2-5",
       "formula": "=SIGN(2.5)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
@@ -663,21 +664,21 @@
       "id": "trunc-default-2-5",
       "formula": "=TRUNC(2.5)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "int-2-5-2",
       "formula": "=INT(-2.5)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "sign-2-5-2",
       "formula": "=SIGN(-2.5)",
       "kind": "number",
-      "number": -1.0,
+      "number": -1,
       "tolerance": 1e-12
     },
     {
@@ -691,21 +692,21 @@
       "id": "trunc-default-2-5-2",
       "formula": "=TRUNC(-2.5)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "int-0-1",
       "formula": "=INT(0.1)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "sign-0-1",
       "formula": "=SIGN(0.1)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
@@ -719,21 +720,21 @@
       "id": "trunc-default-0-1",
       "formula": "=TRUNC(0.1)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "int-15-75",
       "formula": "=INT(15.75)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "sign-15-75",
       "formula": "=SIGN(15.75)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
@@ -747,21 +748,21 @@
       "id": "trunc-default-15-75",
       "formula": "=TRUNC(15.75)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "sqrt-0",
       "formula": "=SQRT(0)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "sqrt-1",
       "formula": "=SQRT(1)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
@@ -775,56 +776,56 @@
       "id": "sqrt-4",
       "formula": "=SQRT(4)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "sqrt-9",
       "formula": "=SQRT(9)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "sqrt-100",
       "formula": "=SQRT(100)",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "exp-1",
       "formula": "=EXP(-1)",
       "kind": "number",
-      "number": 0.367879441171442,
+      "number": 0.36787944117144233,
       "tolerance": 1e-12
     },
     {
       "id": "exp-0",
       "formula": "=EXP(0)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "exp-1-2",
       "formula": "=EXP(1)",
       "kind": "number",
-      "number": 2.71828182845905,
+      "number": 2.718281828459045,
       "tolerance": 1e-12
     },
     {
       "id": "ln-1-2",
       "formula": "=LN(1)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "log10-1-2",
       "formula": "=LOG10(1)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
@@ -838,63 +839,63 @@
       "id": "ln-2",
       "formula": "=LN(2)",
       "kind": "number",
-      "number": 0.693147180559945,
+      "number": 0.6931471805599453,
       "tolerance": 1e-12
     },
     {
       "id": "log10-2",
       "formula": "=LOG10(2)",
       "kind": "number",
-      "number": 0.301029995663981,
+      "number": 0.3010299956639812,
       "tolerance": 1e-12
     },
     {
       "id": "log-base2",
       "formula": "=LOG(8,2)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "log-base10",
       "formula": "=LOG(100)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "power-pos",
       "formula": "=POWER(2,10)",
       "kind": "number",
-      "number": 1024.0,
+      "number": 1024,
       "tolerance": 1e-12
     },
     {
       "id": "power-neg",
       "formula": "=POWER(9,0.5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "power-zero",
       "formula": "=POWER(0,0)",
-      "kind": "number",
-      "number": 1.0,
+      "kind": "error",
+      "error": "#NUM!",
       "tolerance": 1e-12
     },
     {
       "id": "mod-pos",
       "formula": "=MOD(10,3)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "mod-neg",
       "formula": "=MOD(-10,3)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -907,413 +908,413 @@
       "id": "quotient-pos",
       "formula": "=QUOTIENT(10,3)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "quotient-neg",
       "formula": "=QUOTIENT(-10,3)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "mround-up",
       "formula": "=MROUND(10,3)",
       "kind": "number",
-      "number": 9.0,
+      "number": 9,
       "tolerance": 1e-12
     },
     {
       "id": "mround-down",
       "formula": "=MROUND(10,4)",
       "kind": "number",
-      "number": 12.0,
+      "number": 12,
       "tolerance": 1e-12
     },
     {
       "id": "mround-neg",
       "formula": "=MROUND(-10,-3)",
       "kind": "number",
-      "number": -9.0,
+      "number": -9,
       "tolerance": 1e-12
     },
     {
       "id": "ceiling-basic",
       "formula": "=CEILING(2.5,1)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "ceiling-sign",
       "formula": "=CEILING(-2.5,-2)",
       "kind": "number",
-      "number": -4.0,
+      "number": -4,
       "tolerance": 1e-12
     },
     {
       "id": "ceiling-math-basic",
       "formula": "=CEILING.MATH(2.5,1)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "ceiling-math-neg",
       "formula": "=CEILING.MATH(-2.5,1)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "ceiling-math-mode",
       "formula": "=CEILING.MATH(-2.5,1,1)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "floor-basic",
       "formula": "=FLOOR(2.5,1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "floor-sign",
       "formula": "=FLOOR(-2.5,-2)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "floor-math-basic",
       "formula": "=FLOOR.MATH(2.5,1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "floor-math-neg",
       "formula": "=FLOOR.MATH(-2.5,1)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "floor-math-mode",
       "formula": "=FLOOR.MATH(-2.5,1,1)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "even-pos",
       "formula": "=EVEN(1.5)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "even-neg",
       "formula": "=EVEN(-1.5)",
       "kind": "number",
-      "number": -2.0,
+      "number": -2,
       "tolerance": 1e-12
     },
     {
       "id": "odd-pos",
       "formula": "=ODD(1.5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "odd-neg",
       "formula": "=ODD(-1.5)",
       "kind": "number",
-      "number": -3.0,
+      "number": -3,
       "tolerance": 1e-12
     },
     {
       "id": "gcd-two",
       "formula": "=GCD(12,8)",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "gcd-many",
       "formula": "=GCD(24,36,60)",
       "kind": "number",
-      "number": 12.0,
+      "number": 12,
       "tolerance": 1e-12
     },
     {
       "id": "lcm-two",
       "formula": "=LCM(4,6)",
       "kind": "number",
-      "number": 12.0,
+      "number": 12,
       "tolerance": 1e-12
     },
     {
       "id": "lcm-many",
       "formula": "=LCM(3,4,5)",
       "kind": "number",
-      "number": 60.0,
+      "number": 60,
       "tolerance": 1e-12
     },
     {
       "id": "fact-zero",
       "formula": "=FACT(0)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "fact-five",
       "formula": "=FACT(5)",
       "kind": "number",
-      "number": 120.0,
+      "number": 120,
       "tolerance": 1e-12
     },
     {
       "id": "factdouble-six",
       "formula": "=FACTDOUBLE(6)",
       "kind": "number",
-      "number": 48.0,
+      "number": 48,
       "tolerance": 1e-12
     },
     {
       "id": "factdouble-seven",
       "formula": "=FACTDOUBLE(7)",
       "kind": "number",
-      "number": 105.0,
+      "number": 105,
       "tolerance": 1e-12
     },
     {
       "id": "combin",
       "formula": "=COMBIN(8,2)",
       "kind": "number",
-      "number": 28.0,
+      "number": 28,
       "tolerance": 1e-12
     },
     {
       "id": "permut",
       "formula": "=PERMUT(8,2)",
       "kind": "number",
-      "number": 56.0,
+      "number": 56,
       "tolerance": 1e-12
     },
     {
       "id": "pi",
       "formula": "=PI()",
       "kind": "number",
-      "number": 3.14159265358979,
+      "number": 3.141592653589793,
       "tolerance": 1e-12
     },
     {
       "id": "radians-180",
       "formula": "=RADIANS(180)",
       "kind": "number",
-      "number": 3.14159265358979,
+      "number": 3.141592653589793,
       "tolerance": 1e-12
     },
     {
       "id": "degrees-pi",
       "formula": "=DEGREES(PI())",
       "kind": "number",
-      "number": 180.0,
+      "number": 180,
       "tolerance": 1e-12
     },
     {
       "id": "sin-zero",
       "formula": "=SIN(0)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "sin-halfpi",
       "formula": "=SIN(PI()/2)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "cos-zero",
       "formula": "=COS(0)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "cos-pi",
       "formula": "=COS(PI())",
       "kind": "number",
-      "number": -1.0,
+      "number": -1,
       "tolerance": 1e-12
     },
     {
       "id": "tan-quarter",
       "formula": "=TAN(PI()/4)",
       "kind": "number",
-      "number": 1.0,
+      "number": 0.9999999999999999,
       "tolerance": 1e-12
     },
     {
       "id": "asin-half",
       "formula": "=ASIN(0.5)",
       "kind": "number",
-      "number": 0.523598775598299,
+      "number": 0.5235987755982989,
       "tolerance": 1e-12
     },
     {
       "id": "acos-half",
       "formula": "=ACOS(0.5)",
       "kind": "number",
-      "number": 1.0471975511966,
+      "number": 1.0471975511965976,
       "tolerance": 1e-12
     },
     {
       "id": "atan-one",
       "formula": "=ATAN(1)",
       "kind": "number",
-      "number": 0.785398163397448,
+      "number": 0.7853981633974483,
       "tolerance": 1e-12
     },
     {
       "id": "atan2",
       "formula": "=ATAN2(1,1)",
       "kind": "number",
-      "number": 0.785398163397448,
+      "number": 0.7853981633974483,
       "tolerance": 1e-12
     },
     {
       "id": "atan2-zero",
       "formula": "=ATAN2(0,1)",
       "kind": "number",
-      "number": 1.5707963267949,
+      "number": 1.5707963267948966,
       "tolerance": 1e-12
     },
     {
       "id": "sinh-one",
       "formula": "=SINH(1)",
       "kind": "number",
-      "number": 1.1752011936438,
+      "number": 1.1752011936438014,
       "tolerance": 1e-12
     },
     {
       "id": "cosh-zero",
       "formula": "=COSH(0)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "tanh-one",
       "formula": "=TANH(1)",
       "kind": "number",
-      "number": 0.761594155955765,
+      "number": 0.7615941559557649,
       "tolerance": 1e-12
     },
     {
       "id": "product-literals",
       "formula": "=PRODUCT(2,3,4)",
       "kind": "number",
-      "number": 24.0,
+      "number": 24,
       "tolerance": 1e-12
     },
     {
       "id": "product-range",
       "formula": "=PRODUCT(F1:F5)",
       "kind": "number",
-      "number": 120.0,
+      "number": 120,
       "tolerance": 1e-12
     },
     {
       "id": "sumproduct-same",
       "formula": "=SUMPRODUCT(F1:F3,I1:I3)",
       "kind": "number",
-      "number": 140.0,
+      "number": 140,
       "tolerance": 1e-12
     },
     {
       "id": "sumproduct-matrix",
       "formula": "=SUMPRODUCT(M1:O3,M1:O3)",
       "kind": "number",
-      "number": 141414.0,
+      "number": 141414,
       "tolerance": 1e-12
     },
     {
       "id": "sumproduct-scalar",
       "formula": "=SUMPRODUCT(2,3)",
       "kind": "number",
-      "number": 6.0,
+      "number": 6,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-sum",
       "formula": "=SUBTOTAL(9,F1:F5)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-avg",
       "formula": "=SUBTOTAL(1,F1:F5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-count",
       "formula": "=SUBTOTAL(2,F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-counta",
       "formula": "=SUBTOTAL(3,F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-max",
       "formula": "=SUBTOTAL(4,F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-min",
       "formula": "=SUBTOTAL(5,F1:F5)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-product",
       "formula": "=SUBTOTAL(6,F1:F5)",
       "kind": "number",
-      "number": 120.0,
+      "number": 120,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-stdev",
       "formula": "=SUBTOTAL(7,F1:F5)",
       "kind": "number",
-      "number": 1.58113883008419,
+      "number": 1.5811388300841898,
       "tolerance": 1e-12
     },
     {
       "id": "subtotal-stdevp",
       "formula": "=SUBTOTAL(8,F1:F5)",
       "kind": "number",
-      "number": 1.4142135623731,
+      "number": 1.4142135623730951,
       "tolerance": 1e-12
     },
     {
@@ -1327,63 +1328,63 @@
       "id": "subtotal-varp",
       "formula": "=SUBTOTAL(11,F1:F5)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-sum",
       "formula": "=AGGREGATE(9,6,F1:F5)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-average",
       "formula": "=AGGREGATE(1,6,F1:F5)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-count",
       "formula": "=AGGREGATE(2,6,F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-max",
       "formula": "=AGGREGATE(4,6,F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-min",
       "formula": "=AGGREGATE(5,6,F1:F5)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-product",
       "formula": "=AGGREGATE(6,6,F1:F5)",
       "kind": "number",
-      "number": 120.0,
+      "number": 120,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-large",
       "formula": "=AGGREGATE(14,6,F1:F5,2)",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "aggregate-small",
       "formula": "=AGGREGATE(15,6,F1:F5,2)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -1397,14 +1398,14 @@
       "id": "sum-negative",
       "formula": "=SUM(-1,-2,-3)",
       "kind": "number",
-      "number": -6.0,
+      "number": -6,
       "tolerance": 1e-12
     },
     {
       "id": "sum-empty-trailing",
       "formula": "=SUM(F1:F5,Z1:Z5)",
       "kind": "number",
-      "number": 19.0,
+      "number": 19,
       "tolerance": 1e-12
     }
   ]

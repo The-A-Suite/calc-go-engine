@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "criteria"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "criteria",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -474,231 +475,231 @@
       "id": "countif-exact",
       "formula": "=COUNTIF(X1:X5,\"apple\")",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "countif-wildcard-star",
       "formula": "=COUNTIF(X1:X5,\"a*\")",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "countif-wildcard-middle",
       "formula": "=COUNTIF(X1:X5,\"*an*\")",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "countif-wildcard-q",
       "formula": "=COUNTIF(X1:X5,\"?????\")",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "countif-gt",
       "formula": "=COUNTIF(Y1:Y5,\">10\")",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countif-ge",
       "formula": "=COUNTIF(Y1:Y5,\">=15\")",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countif-lt",
       "formula": "=COUNTIF(Y1:Y5,\"<20\")",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countif-neq-text",
       "formula": "=COUNTIF(X1:X5,\"<>apple\")",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countif-neq-num",
       "formula": "=COUNTIF(Y1:Y5,\"<>15\")",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "countif-expr",
       "formula": "=COUNTIF(Y1:Y5,\">\"&10)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countif-blank",
       "formula": "=COUNTIF(Z1:Z5,\"\")",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "countif-num-eq",
       "formula": "=COUNTIF(Y1:Y5,15)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "countifs-two-text",
       "formula": "=COUNTIFS(X1:X5,\"apple\",Y1:Y5,\">10\")",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "countifs-two-num",
       "formula": "=COUNTIFS(Y1:Y5,\">=10\",Y1:Y5,\"<=20\")",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-one",
       "formula": "=SUMIF(X1:X5,\"apple\",Y1:Y5)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-gt",
       "formula": "=SUMIF(Y1:Y5,\">10\",Y1:Y5)",
       "kind": "number",
-      "number": 60.0,
+      "number": 60,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-wildcard",
       "formula": "=SUMIF(X1:X5,\"b*\",Y1:Y5)",
       "kind": "number",
-      "number": 35.0,
+      "number": 35,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-no-sum-range",
       "formula": "=SUMIF(Y1:Y5,\">10\")",
       "kind": "number",
-      "number": 60.0,
+      "number": 60,
       "tolerance": 1e-12
     },
     {
       "id": "sumifs-two",
       "formula": "=SUMIFS(Y1:Y5,X1:X5,\"apple\",Y1:Y5,\">5\")",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "sumifs-text",
       "formula": "=SUMIFS(Y1:Y5,X1:X5,\"banana\")",
       "kind": "number",
-      "number": 35.0,
+      "number": 35,
       "tolerance": 1e-12
     },
     {
       "id": "averageif-one",
       "formula": "=AVERAGEIF(X1:X5,\"apple\",Y1:Y5)",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "averageif-gt",
       "formula": "=AVERAGEIF(Y1:Y5,\">10\",Y1:Y5)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "averageif-no-sum",
       "formula": "=AVERAGEIF(Y1:Y5,\">=15\")",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "averageifs",
       "formula": "=AVERAGEIFS(Y1:Y5,X1:X5,\"apple\",Y1:Y5,\">5\")",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "maxifs",
       "formula": "=MAXIFS(Y1:Y5,X1:X5,\"apple\")",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "minifs",
       "formula": "=MINIFS(Y1:Y5,X1:X5,\"apple\")",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "maxifs-multi",
       "formula": "=MAXIFS(Y1:Y5,X1:X5,\"banana\",Y1:Y5,\"<25\")",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-empty-criteria",
       "formula": "=SUMIF(X1:X5,\"\",Y1:Y5)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "countif-criteria-cell",
       "formula": "=COUNTIF(Y1:Y5,\">\"&Y3)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-criteria-cell",
       "formula": "=SUMIF(Y1:Y5,\">\"&Y3)",
       "kind": "number",
-      "number": 45.0,
+      "number": 45,
       "tolerance": 1e-12
     },
     {
       "id": "countif-escaped-star",
       "formula": "=COUNTIF(X1:X5,\"a~*\")",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "countif-unsorted",
       "formula": "=COUNTIF(Q1:Q4,\"b*\")",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "sumif-range-offset",
       "formula": "=SUMIF(X1:X5,\"apple\",F1:F5)",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     }
   ]

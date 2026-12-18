@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "text"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "text",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -540,28 +541,28 @@
       "id": "len-trimmed",
       "formula": "=LEN(AA1)",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "len-text",
       "formula": "=LEN(H1)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "len-unicode",
       "formula": "=LEN(H1)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "find-found",
       "formula": "=FIND(\"l\",H1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -580,21 +581,21 @@
       "id": "find-start",
       "formula": "=FIND(\"a\",H1,2)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "search-found",
       "formula": "=SEARCH(\"L\",H1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "search-wildcard",
       "formula": "=SEARCH(\"l*\",H1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -721,28 +722,28 @@
       "id": "char-newline-len",
       "formula": "=LEN(CHAR(10))",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "code-a",
       "formula": "=CODE(\"A\")",
       "kind": "number",
-      "number": 65.0,
+      "number": 65,
       "tolerance": 1e-12
     },
     {
       "id": "unichar-emoji-len",
       "formula": "=UNICODE(\"A\")",
       "kind": "number",
-      "number": 65.0,
+      "number": 65,
       "tolerance": 1e-12
     },
     {
       "id": "value-int",
       "formula": "=VALUE(\"42\")",
       "kind": "number",
-      "number": 42.0,
+      "number": 42,
       "tolerance": 1e-12
     },
     {
@@ -788,21 +789,21 @@
       "id": "n-number",
       "formula": "=N(123)",
       "kind": "number",
-      "number": 123.0,
+      "number": 123,
       "tolerance": 1e-12
     },
     {
       "id": "n-text",
       "formula": "=N(\"abc\")",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "n-bool",
       "formula": "=N(TRUE)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {

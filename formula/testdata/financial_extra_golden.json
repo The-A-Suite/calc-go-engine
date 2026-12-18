@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
     "group": "financial",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm",
     "tolerance": "1e-7 for iterative solvers (RATE/IRR/XIRR/MIRR); 1e-12 otherwise"
   },
   "layout": [
@@ -475,182 +476,182 @@
       "id": "pmt",
       "formula": "=PMT(0.08/12,10,10000)",
       "kind": "number",
-      "number": -1037.03208935915,
+      "number": -1037.0320893591522,
       "tolerance": 1e-12
     },
     {
       "id": "pmt-zero-rate",
       "formula": "=PMT(0,10,1000)",
       "kind": "number",
-      "number": -100.0,
+      "number": -100,
       "tolerance": 1e-12
     },
     {
       "id": "pmt-type1",
       "formula": "=PMT(0.08/12,10,10000,0,1)",
       "kind": "number",
-      "number": -1030.16432717797,
+      "number": -1030.1643271779658,
       "tolerance": 1e-12
     },
     {
       "id": "pmt-nper-neg",
       "formula": "=PMT(0.05,10,-1000)",
       "kind": "number",
-      "number": 129.504574965457,
+      "number": 129.50457496545667,
       "tolerance": 1e-12
     },
     {
       "id": "fv",
       "formula": "=FV(0.06/12,10,-200,-500,1)",
       "kind": "number",
-      "number": 2581.40337406014,
+      "number": 2581.4033740601185,
       "tolerance": 1e-12
     },
     {
       "id": "fv-zero-rate",
       "formula": "=FV(0,10,-100,-500)",
       "kind": "number",
-      "number": 1500.0,
+      "number": 1500,
       "tolerance": 1e-12
     },
     {
       "id": "fv-simple",
       "formula": "=FV(0.05,10,-1000)",
       "kind": "number",
-      "number": 12577.8925355488,
+      "number": 12577.89253554883,
       "tolerance": 1e-12
     },
     {
       "id": "pv",
       "formula": "=PV(0.08/12,240,500,0,0)",
       "kind": "number",
-      "number": -59777.1458511878,
+      "number": -59777.14585118782,
       "tolerance": 1e-12
     },
     {
       "id": "pv-zero-rate",
       "formula": "=PV(0,10,-100)",
       "kind": "number",
-      "number": 1000.0,
+      "number": 1000,
       "tolerance": 1e-12
     },
     {
       "id": "nper",
       "formula": "=NPER(0.12/12,-100,-1000,10000,1)",
       "kind": "number",
-      "number": 59.6738656742946,
+      "number": 59.67386567429457,
       "tolerance": 1e-12
     },
     {
       "id": "nper-zero-rate",
       "formula": "=NPER(0,-100,1000)",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "rate",
       "formula": "=RATE(48,-200,8000)",
       "kind": "number",
-      "number": 0.00770147248823279,
-      "tolerance": 1e-07
+      "number": 0.007701472488201368,
+      "tolerance": 1e-7
     },
     {
       "id": "rate-zero-payment",
       "formula": "=RATE(10,0,-1000,1500)",
       "kind": "number",
-      "number": 0.0413797439924106,
-      "tolerance": 1e-07
+      "number": 0.04137974399241937,
+      "tolerance": 1e-7
     },
     {
       "id": "ipmt",
       "formula": "=IPMT(0.1/12,1,36,8000)",
       "kind": "number",
-      "number": -66.6666666666667,
+      "number": -66.66666666666667,
       "tolerance": 1e-12
     },
     {
       "id": "ipmt-later",
       "formula": "=IPMT(0.1/12,13,36,8000)",
       "kind": "number",
-      "number": -46.6171686392658,
+      "number": -46.61716863926567,
       "tolerance": 1e-12
     },
     {
       "id": "ppmt",
       "formula": "=PPMT(0.1/12,1,36,8000)",
       "kind": "number",
-      "number": -191.470830884033,
+      "number": -191.47083088403323,
       "tolerance": 1e-12
     },
     {
       "id": "ppmt-later",
       "formula": "=PPMT(0.1/12,13,36,8000)",
       "kind": "number",
-      "number": -211.520328911434,
+      "number": -211.5203289114342,
       "tolerance": 1e-12
     },
     {
       "id": "npv",
       "formula": "=NPV(0.1,-10000,3000,4200,6800)",
       "kind": "number",
-      "number": 1188.44341233522,
+      "number": 1188.4434123352207,
       "tolerance": 1e-12
     },
     {
       "id": "npv-simple",
       "formula": "=NPV(0.08,100,200,300)",
       "kind": "number",
-      "number": 502.210028959,
+      "number": 502.2100289590001,
       "tolerance": 1e-12
     },
     {
       "id": "irr",
       "formula": "=IRR(K1:K6)",
       "kind": "number",
-      "number": 0.0866309480365316,
-      "tolerance": 1e-07
+      "number": 0.08663094803652216,
+      "tolerance": 1e-7
     },
     {
       "id": "irr-guess",
       "formula": "=IRR(K1:K6,0.1)",
       "kind": "number",
-      "number": 0.0866309480365316,
-      "tolerance": 1e-07
+      "number": 0.08663094803652216,
+      "tolerance": 1e-7
     },
     {
       "id": "mirr",
       "formula": "=MIRR(K1:K6,0.1,0.12)",
       "kind": "number",
-      "number": 0.0986691073371502,
-      "tolerance": 1e-07
+      "number": 0.09866910733715017,
+      "tolerance": 1e-7
     },
     {
       "id": "effect",
       "formula": "=EFFECT(0.12,4)",
       "kind": "number",
-      "number": 0.12550881,
+      "number": 0.12550880999999992,
       "tolerance": 1e-12
     },
     {
       "id": "nominal",
       "formula": "=NOMINAL(0.1255,4)",
       "kind": "number",
-      "number": 0.119991937578315,
+      "number": 0.11999193757831517,
       "tolerance": 1e-12
     },
     {
       "id": "sln",
       "formula": "=SLN(10000,1000,5)",
       "kind": "number",
-      "number": 1800.0,
+      "number": 1800,
       "tolerance": 1e-12
     },
     {
       "id": "syd",
       "formula": "=SYD(10000,1000,5,2)",
       "kind": "number",
-      "number": 2400.0,
+      "number": 2400,
       "tolerance": 1e-12
     },
     {
@@ -664,49 +665,49 @@
       "id": "ddb",
       "formula": "=DDB(10000,1000,5,2)",
       "kind": "number",
-      "number": 2400.0,
+      "number": 2400,
       "tolerance": 1e-12
     },
     {
       "id": "xnpm",
       "formula": "=XNPV(0.1,K1:K3,AB1:AB3)",
       "kind": "number",
-      "number": -46700.2997762565,
+      "number": -46700.29977625651,
       "tolerance": 1e-12
     },
     {
       "id": "xirr",
       "formula": "=XIRR(K1:K6,AB1:AB6)",
       "kind": "number",
-      "number": 0.0865350665101044,
-      "tolerance": 1e-07
+      "number": 0.08653506934642792,
+      "tolerance": 1e-7
     },
     {
       "id": "xirr-guess",
       "formula": "=XIRR(K1:K6,AB1:AB6,0.05)",
       "kind": "number",
-      "number": 0.0865350665101045,
-      "tolerance": 1e-07
+      "number": 0.08653506934642792,
+      "tolerance": 1e-7
     },
     {
       "id": "pmt-total",
       "formula": "=PMT(0.05,10,1000,0,1)+PMT(0.05,10,1000,0,0)",
       "kind": "number",
-      "number": -252.842265408749,
+      "number": -252.84226540874872,
       "tolerance": 1e-12
     },
     {
       "id": "fv-neg-rate",
       "formula": "=FV(-0.02,5,-100)",
       "kind": "number",
-      "number": 480.396016,
+      "number": 480.3960160000009,
       "tolerance": 1e-12
     },
     {
       "id": "pv-neg-rate",
       "formula": "=PV(-0.02,5,100)",
       "kind": "number",
-      "number": -531.458085377243,
+      "number": -531.4580853772442,
       "tolerance": 1e-12
     }
   ]

@@ -259,7 +259,7 @@ func init() {
 	register("HLOOKUP", 3, 4, builtinHLookup)
 	register("XLOOKUP", 3, 6, builtinXLookup)
 	register("XMATCH", 2, 4, builtinXMatch)
-	register("INDEX", 2, 3, builtinIndex)
+	registerRefFn("INDEX", 2, 3, false, builtinIndex)
 	register("CELL", 1, 2, builtinCell)
 	funcTable[len(funcTable)-1].RefArg1 = true
 	registerRef("SHEET", 0, 1, builtinSheet)

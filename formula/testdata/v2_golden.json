@@ -1,12 +1,11 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-13",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "argumentSeparator": "en-US comma in formulas; LibreOffice evaluated with semicolon",
-    "excluded": "Cases where LibreOffice diverges from documented Excel semantics remain hand tests until the Excel VM regenerates the corpus."
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -155,55 +154,55 @@
       "id": "product",
       "formula": "=PRODUCT(2,3,4)",
       "kind": "number",
-      "number": 24.0
+      "number": 24
     },
     {
       "id": "product-range",
       "formula": "=PRODUCT(F1:F5)",
       "kind": "number",
-      "number": 120.0
+      "number": 120
     },
     {
       "id": "sumproduct",
       "formula": "=SUMPRODUCT(F1:F3,I1:I3)",
       "kind": "number",
-      "number": 140.0
+      "number": 140
     },
     {
       "id": "subtotal-sum",
       "formula": "=SUBTOTAL(9,F1:F5)",
       "kind": "number",
-      "number": 15.0
+      "number": 15
     },
     {
       "id": "subtotal-count",
       "formula": "=SUBTOTAL(2,F1:F5)",
       "kind": "number",
-      "number": 5.0
+      "number": 5
     },
     {
       "id": "gcd",
       "formula": "=GCD(12,8)",
       "kind": "number",
-      "number": 4.0
+      "number": 4
     },
     {
       "id": "lcm",
       "formula": "=LCM(4,6)",
       "kind": "number",
-      "number": 12.0
+      "number": 12
     },
     {
       "id": "fact",
       "formula": "=FACT(5)",
       "kind": "number",
-      "number": 120.0
+      "number": 120
     },
     {
       "id": "pi",
       "formula": "=PI()",
       "kind": "number",
-      "number": 3.14159265358979
+      "number": 3.141592653589793
     },
     {
       "id": "iseven",
@@ -221,37 +220,37 @@
       "id": "n-true",
       "formula": "=N(TRUE)",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "n-text",
       "formula": "=N(\"5\")",
       "kind": "number",
-      "number": 0.0
+      "number": 0
     },
     {
       "id": "type-number",
       "formula": "=TYPE(1)",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "type-text",
       "formula": "=TYPE(\"a\")",
       "kind": "number",
-      "number": 2.0
+      "number": 2
     },
     {
       "id": "errortype-ref",
       "formula": "=ERROR.TYPE(#REF!)",
       "kind": "number",
-      "number": 4.0
+      "number": 4
     },
     {
       "id": "errortype-div",
       "formula": "=ERROR.TYPE(1/0)",
       "kind": "number",
-      "number": 2.0
+      "number": 2
     },
     {
       "id": "na",

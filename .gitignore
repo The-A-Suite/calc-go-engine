@@ -8,6 +8,9 @@ docs/
 # Screenshot / tool scratch output
 .screenshots/
 
+# Excel oracle scratch output
+.oracle-tmp/
+
 # Go build and test artifacts
 *.exe
 *.exe~

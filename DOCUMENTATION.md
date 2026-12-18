@@ -1818,9 +1818,10 @@ Fixture shape:
 ```json
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke",
-    "generated": "2026-12-13",
+    "source": "desktop-vm",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
     "locale": "en-US",
     "dateSystem": "1900"
   },
@@ -1856,8 +1857,9 @@ a new function family needs a fixture file, not runner changes.
 - **Tolerances:** bit-exact for integers/booleans/strings/dates/errors;
   `1e-12` relative for floating-point and transcendental functions; `1e-7` for
   iterative financial solvers (`RATE`, `IRR`).
-- Current fixtures record LibreOffice as their source; the Excel VM can
-  regenerate them without changing the runner.
+- Current fixtures are Excel ground truth (`source: desktop-vm`) regenerated
+  with `tools/oracle` through WinApps/FreeRDP and PowerShell COM (`Excel 16.0`,
+  build `20625`); LibreOffice remains an optional differential-smoke check.
 
 ---
 
@@ -2004,7 +2006,7 @@ corpus round-trips, benchmark targets.
   (`TranslateLocalized`/`ParseLocalized`/`ToLocalized`, `SetLocalizedFormula`,
   en-US/de-DE/fr-FR separator and function-alias tables, German/French date
   names, locale-aware `NUMBERVALUE`/`VALUE`/`UPPER`/`LOWER`). The golden
-  corpus grew to 648 LibreOffice differential-smoke cases across 14 fixtures,
+  corpus grew to 648 Excel-authored cases across 14 fixtures,
   adding distributions, depreciation, extended v2 functions, Tier 1 helpers,
   math/trig, extra stats/criteria/text/date/lookup/financial/info families;
   `TestGoldenCorpusSize` enforces the 500+ case gate. The expansion added
@@ -2158,15 +2160,12 @@ Current documented gaps:
   `BenchmarkDynamicArraySpill_10k` (~9.4 ms) meet their targets.
   `ColumnSegment` promotion covers numeric/empty runs and is skipped for
   string-heavy columns (which retry promotion after formula-graph changes).
-- Golden fixtures are LibreOffice differential-smoke artifacts, not Excel
-  ground truth; cases where LibreOffice 24.2 diverges from documented Excel
-  semantics or lacks functions (`TYPE(TRUE)` logical classification,
-  `CONCATENATE` boolean coercion, `ADDRESS` sheet separator, `TEXT(...,"@")`,
-  `NUMBERVALUE` default separators, math domain error codes, `COUNTIF` numeric
-  wildcards, `UPPER` sharp-s, `LARGE` out-of-range error code, `XLOOKUP`/
-  `XMATCH`, `NETWORKDAYS.INTL`/`WORKDAY.INTL`, `DAYS`, and the `TEXTSPLIT`/
-  `TEXTBEFORE`/`TEXTAFTER`/`VALUETOTEXT`/`ARRAYTOTEXT` family) remain covered
-  by hand tests and await the Excel VM oracle.
+- Golden fixtures are Excel-authored ground truth (`Excel 16.0`, build 20625)
+  regenerated via `tools/oracle`; cases outside that corpus (for example
+  `INFO("system")`, `XLOOKUP`/`XMATCH`, `NETWORKDAYS.INTL`/`WORKDAY.INTL`,
+  `DAYS`, and the `TEXTSPLIT`/`TEXTBEFORE`/`TEXTAFTER`/`VALUETOTEXT`/
+  `ARRAYTOTEXT` family) remain covered by hand tests. An external real-world
+  `.xlsx` corpus is still outstanding for the Prod-ready gate.
 - Incremental recalculation applies only to workbooks without volatile/dynamic
   formulas (`RAND`, `RANDBETWEEN`, `RANDARRAY`, `NOW`, `TODAY`, `OFFSET`,
   `INDIRECT`) or array/spill/CSE footprints; those workbooks take a full wave.

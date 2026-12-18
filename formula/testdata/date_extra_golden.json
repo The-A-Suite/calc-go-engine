@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "date"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "date",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -474,357 +475,357 @@
       "id": "date-basic",
       "formula": "=DATE(2024,1,1)",
       "kind": "number",
-      "number": 45292.0,
+      "number": 45292,
       "tolerance": 1e-12
     },
     {
       "id": "date-month-overflow",
       "formula": "=DATE(2024,13,1)",
       "kind": "number",
-      "number": 45658.0,
+      "number": 45658,
       "tolerance": 1e-12
     },
     {
       "id": "date-month-underflow",
       "formula": "=DATE(2024,0,15)",
       "kind": "number",
-      "number": 45275.0,
+      "number": 45275,
       "tolerance": 1e-12
     },
     {
       "id": "date-day-overflow",
       "formula": "=DATE(2024,1,32)",
       "kind": "number",
-      "number": 45323.0,
+      "number": 45323,
       "tolerance": 1e-12
     },
     {
       "id": "date-leap",
       "formula": "=DATE(2024,2,29)",
       "kind": "number",
-      "number": 45351.0,
+      "number": 45351,
       "tolerance": 1e-12
     },
     {
       "id": "date-nonleap",
       "formula": "=DATE(2023,2,29)",
       "kind": "number",
-      "number": 44986.0,
+      "number": 44986,
       "tolerance": 1e-12
     },
     {
       "id": "year",
       "formula": "=YEAR(DATE(2024,6,15))",
       "kind": "number",
-      "number": 2024.0,
+      "number": 2024,
       "tolerance": 1e-12
     },
     {
       "id": "month",
       "formula": "=MONTH(DATE(2024,6,15))",
       "kind": "number",
-      "number": 6.0,
+      "number": 6,
       "tolerance": 1e-12
     },
     {
       "id": "day",
       "formula": "=DAY(DATE(2024,6,15))",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "time-basic",
       "formula": "=TIME(12,30,0)",
       "kind": "number",
-      "number": 0.520833333333333,
+      "number": 0.5208333333333334,
       "tolerance": 1e-12
     },
     {
       "id": "time-overflow",
       "formula": "=TIME(25,0,0)",
       "kind": "number",
-      "number": 0.0416666666666667,
+      "number": 0.04166666666666674,
       "tolerance": 1e-12
     },
     {
       "id": "hour",
       "formula": "=HOUR(TIME(13,45,30))",
       "kind": "number",
-      "number": 13.0,
+      "number": 13,
       "tolerance": 1e-12
     },
     {
       "id": "minute",
       "formula": "=MINUTE(TIME(13,45,30))",
       "kind": "number",
-      "number": 45.0,
+      "number": 45,
       "tolerance": 1e-12
     },
     {
       "id": "second",
       "formula": "=SECOND(TIME(13,45,30))",
       "kind": "number",
-      "number": 30.0,
+      "number": 30,
       "tolerance": 1e-12
     },
     {
       "id": "weekday-sun",
       "formula": "=WEEKDAY(DATE(2024,1,1))",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "weekday-mon",
       "formula": "=WEEKDAY(DATE(2024,1,1),2)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "weekday-mon-zero",
       "formula": "=WEEKDAY(DATE(2024,1,1),3)",
       "kind": "number",
-      "number": 0.0,
+      "number": 0,
       "tolerance": 1e-12
     },
     {
       "id": "weekday-tue",
       "formula": "=WEEKDAY(DATE(2024,1,1),11)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "weekday-tue2",
       "formula": "=WEEKDAY(DATE(2024,1,1),16)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "weeknum",
       "formula": "=WEEKNUM(DATE(2024,1,1))",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "weeknum-monday",
       "formula": "=WEEKNUM(DATE(2024,1,1),2)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "isoweeknum",
       "formula": "=ISOWEEKNUM(DATE(2024,1,1))",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "edate-pos",
       "formula": "=EDATE(DATE(2024,1,31),1)",
       "kind": "number",
-      "number": 45351.0,
+      "number": 45351,
       "tolerance": 1e-12
     },
     {
       "id": "edate-neg",
       "formula": "=EDATE(DATE(2024,3,31),-1)",
       "kind": "number",
-      "number": 45351.0,
+      "number": 45351,
       "tolerance": 1e-12
     },
     {
       "id": "edate-zero",
       "formula": "=EDATE(DATE(2024,2,29),0)",
       "kind": "number",
-      "number": 45351.0,
+      "number": 45351,
       "tolerance": 1e-12
     },
     {
       "id": "eomonth-pos",
       "formula": "=EOMONTH(DATE(2024,1,15),1)",
       "kind": "number",
-      "number": 45351.0,
+      "number": 45351,
       "tolerance": 1e-12
     },
     {
       "id": "eomonth-leap",
       "formula": "=EOMONTH(DATE(2024,1,15),1)",
       "kind": "number",
-      "number": 45351.0,
+      "number": 45351,
       "tolerance": 1e-12
     },
     {
       "id": "eomonth-neg",
       "formula": "=EOMONTH(DATE(2024,1,15),-1)",
       "kind": "number",
-      "number": 45291.0,
+      "number": 45291,
       "tolerance": 1e-12
     },
     {
       "id": "datedif-y",
       "formula": "=DATEDIF(DATE(2020,1,1),DATE(2024,6,15),\"Y\")",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "datedif-m",
       "formula": "=DATEDIF(DATE(2020,1,15),DATE(2024,6,15),\"M\")",
       "kind": "number",
-      "number": 53.0,
+      "number": 53,
       "tolerance": 1e-12
     },
     {
       "id": "datedif-d",
       "formula": "=DATEDIF(DATE(2020,1,1),DATE(2024,6,15),\"D\")",
       "kind": "number",
-      "number": 1627.0,
+      "number": 1627,
       "tolerance": 1e-12
     },
     {
       "id": "datedif-md",
       "formula": "=DATEDIF(DATE(2020,1,10),DATE(2024,6,15),\"MD\")",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "datedif-ym",
       "formula": "=DATEDIF(DATE(2020,1,10),DATE(2024,6,15),\"YM\")",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "datedif-yd",
       "formula": "=DATEDIF(DATE(2020,1,10),DATE(2024,6,15),\"YD\")",
       "kind": "number",
-      "number": 157.0,
+      "number": 157,
       "tolerance": 1e-12
     },
     {
       "id": "days360-us",
       "formula": "=DAYS360(DATE(2024,1,31),DATE(2024,6,15))",
       "kind": "number",
-      "number": 135.0,
+      "number": 135,
       "tolerance": 1e-12
     },
     {
       "id": "days360-eu",
       "formula": "=DAYS360(DATE(2024,1,31),DATE(2024,6,15),TRUE)",
       "kind": "number",
-      "number": 135.0,
+      "number": 135,
       "tolerance": 1e-12
     },
     {
       "id": "yearfrac-30",
       "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2024,1,1))",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "yearfrac-actual",
       "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2024,1,1),1)",
       "kind": "number",
-      "number": 3.99835796387521,
+      "number": 3.9983579638752054,
       "tolerance": 1e-12
     },
     {
       "id": "yearfrac-actual2",
       "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2024,1,1),3)",
       "kind": "number",
-      "number": 4.0027397260274,
+      "number": 4.002739726027397,
       "tolerance": 1e-12
     },
     {
       "id": "yearfrac-eu",
       "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2024,1,1),4)",
       "kind": "number",
-      "number": 4.0,
+      "number": 4,
       "tolerance": 1e-12
     },
     {
       "id": "networkdays",
       "formula": "=NETWORKDAYS(DATE(2024,1,1),DATE(2024,1,15))",
       "kind": "number",
-      "number": 11.0,
+      "number": 11,
       "tolerance": 1e-12
     },
     {
       "id": "networkdays-holiday",
       "formula": "=NETWORKDAYS(DATE(2024,1,1),DATE(2024,1,15),DATE(2024,1,2))",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "workday",
       "formula": "=WORKDAY(DATE(2024,1,1),5)",
       "kind": "number",
-      "number": 45299.0,
+      "number": 45299,
       "tolerance": 1e-12
     },
     {
       "id": "workday-negative",
       "formula": "=WORKDAY(DATE(2024,1,15),-5)",
       "kind": "number",
-      "number": 45299.0,
+      "number": 45299,
       "tolerance": 1e-12
     },
     {
       "id": "workday-holiday",
       "formula": "=WORKDAY(DATE(2024,1,1),5,DATE(2024,1,2))",
       "kind": "number",
-      "number": 45300.0,
+      "number": 45300,
       "tolerance": 1e-12
     },
     {
       "id": "datevalue",
       "formula": "=DATEVALUE(AA4)",
       "kind": "number",
-      "number": 45293.0,
+      "number": 45293,
       "tolerance": 1e-12
     },
     {
       "id": "timevalue",
       "formula": "=TIMEVALUE(\"13:45:30\")",
       "kind": "number",
-      "number": 0.573263888888889,
+      "number": 0.5732638888888889,
       "tolerance": 1e-12
     },
     {
       "id": "date-add-days",
       "formula": "=DATE(2024,1,1)+31",
       "kind": "number",
-      "number": 45323.0,
+      "number": 45323,
       "tolerance": 1e-12
     },
     {
       "id": "date-diff-serial",
       "formula": "=DATE(2024,1,1)-DATE(2023,1,1)",
       "kind": "number",
-      "number": 365.0,
+      "number": 365,
       "tolerance": 1e-12
     },
     {
       "id": "time-fraction",
       "formula": "=1/24",
       "kind": "number",
-      "number": 0.0416666666666667,
+      "number": 0.041666666666666664,
       "tolerance": 1e-12
     },
     {
       "id": "date-huge",
       "formula": "=DATE(2024,12,31)",
       "kind": "number",
-      "number": 45657.0,
+      "number": 45657,
       "tolerance": 1e-12
     }
   ]

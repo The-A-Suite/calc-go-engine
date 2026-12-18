@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "lookup"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "lookup",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -474,14 +475,14 @@
       "id": "vlookup-exact",
       "formula": "=VLOOKUP(10,M1:N3,2,FALSE)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "vlookup-exact-last",
       "formula": "=VLOOKUP(100,M1:N3,2,FALSE)",
       "kind": "number",
-      "number": 200.0,
+      "number": 200,
       "tolerance": 1e-12
     },
     {
@@ -494,7 +495,7 @@
       "id": "vlookup-approx",
       "formula": "=VLOOKUP(2.5,M1:O3,2,TRUE)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -507,28 +508,28 @@
       "id": "vlookup-col3",
       "formula": "=VLOOKUP(10,M1:O3,3,FALSE)",
       "kind": "number",
-      "number": 30.0,
+      "number": 30,
       "tolerance": 1e-12
     },
     {
       "id": "vlookup-text-table",
       "formula": "=VLOOKUP(30,R1:R4,1,FALSE)",
       "kind": "number",
-      "number": 30.0,
+      "number": 30,
       "tolerance": 1e-12
     },
     {
       "id": "hlookup-exact",
       "formula": "=HLOOKUP(2,M1:O3,2,FALSE)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "hlookup-approx",
       "formula": "=HLOOKUP(2.5,M1:O3,2,TRUE)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
@@ -541,35 +542,35 @@
       "id": "hlookup-row3",
       "formula": "=HLOOKUP(3,M1:O3,3,FALSE)",
       "kind": "number",
-      "number": 300.0,
+      "number": 300,
       "tolerance": 1e-12
     },
     {
       "id": "index-row2-col2",
       "formula": "=INDEX(M1:O3,2,2)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "index-row3-col1",
       "formula": "=INDEX(M1:O3,3,1)",
       "kind": "number",
-      "number": 100.0,
+      "number": 100,
       "tolerance": 1e-12
     },
     {
       "id": "index-zero-col",
       "formula": "=INDEX(F1:F5,3,0)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "index-zero-row",
       "formula": "=INDEX(M1:O3,0,2)",
-      "kind": "error",
-      "error": "#VALUE!"
+      "kind": "number",
+      "number": 2
     },
     {
       "id": "index-oob",
@@ -581,7 +582,7 @@
       "id": "match-exact",
       "formula": "=MATCH(20,R1:R4,0)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -594,7 +595,7 @@
       "id": "match-approx-asc",
       "formula": "=MATCH(25,R1:R4,1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -607,14 +608,14 @@
       "id": "match-approx-desc",
       "formula": "=MATCH(25,S1:S4,-1)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "match-text",
       "formula": "=MATCH(\"banana\",Q1:Q4,0)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -627,14 +628,14 @@
       "id": "lookup-value-vector",
       "formula": "=LOOKUP(25,R1:R4)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
       "id": "lookup-array",
       "formula": "=LOOKUP(20,M1:N3)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
@@ -647,7 +648,7 @@
       "id": "choose-three",
       "formula": "=CHOOSE(3,10,20,30)",
       "kind": "number",
-      "number": 30.0,
+      "number": 30,
       "tolerance": 1e-12
     },
     {
@@ -672,91 +673,91 @@
       "id": "indirect-cell",
       "formula": "=INDIRECT(\"F2\")",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "indirect-sum",
       "formula": "=SUM(INDIRECT(\"F1:F5\"))",
       "kind": "number",
-      "number": 15.0,
+      "number": 15,
       "tolerance": 1e-12
     },
     {
       "id": "indirect-sheet",
       "formula": "=INDIRECT(\"Sheet1!M2\")",
       "kind": "number",
-      "number": 10.0,
+      "number": 10,
       "tolerance": 1e-12
     },
     {
       "id": "offset-cell",
       "formula": "=OFFSET(F1,1,0)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "offset-sum",
       "formula": "=SUM(OFFSET(F1,1,0,2,1))",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "offset-rows",
       "formula": "=ROWS(OFFSET(F1,0,0,3,2))",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "offset-cols",
       "formula": "=COLUMNS(OFFSET(F1,0,0,3,2))",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "rows-table",
       "formula": "=ROWS(M1:O3)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "columns-table",
       "formula": "=COLUMNS(M1:O3)",
       "kind": "number",
-      "number": 3.0,
+      "number": 3,
       "tolerance": 1e-12
     },
     {
       "id": "row-ref",
       "formula": "=ROW(M2)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "column-ref",
       "formula": "=COLUMN(M2)",
       "kind": "number",
-      "number": 13.0,
+      "number": 13,
       "tolerance": 1e-12
     },
     {
       "id": "rows-range",
       "formula": "=ROWS(F1:F5)",
       "kind": "number",
-      "number": 5.0,
+      "number": 5,
       "tolerance": 1e-12
     },
     {
       "id": "columns-range",
       "formula": "=COLUMNS(F1:F5)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     }
   ]

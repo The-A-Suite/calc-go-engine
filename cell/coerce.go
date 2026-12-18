@@ -135,9 +135,12 @@ func Div(a, b CellValue, res StringResolver) CellValue {
 	})
 }
 
-// Pow returns a^b; NaN/Inf results collapse to #NUM!.
+// Pow returns a^b; 0^0 and NaN/Inf results collapse to #NUM!.
 func Pow(a, b CellValue, res StringResolver) CellValue {
 	return numericBinary(a, b, res, func(x, y float64) (float64, ErrorCode) {
+		if x == 0 && y == 0 {
+			return 0, ErrNum
+		}
 		return math.Pow(x, y), ErrNone
 	})
 }

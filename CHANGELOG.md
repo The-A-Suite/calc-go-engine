@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format follows
 lives in [`VERSION`](./VERSION); see [`VERSIONING.md`](./VERSIONING.md) for the
 release policy.
 
+## [Unreleased]
+
+### Added
+
+- **Excel desktop-VM golden oracle** — added `tools/oracle` (`main.go`,
+  `oracle.ps1`, `run.sh`) to evaluate the golden corpus in desktop Microsoft
+  Excel through WinApps/FreeRDP RemoteApp and PowerShell COM (`Formula2`,
+  `CalculateFullRebuild`) and merge `.Value2`/error/text results back into
+  `formula/testdata/*_golden.json`. Regenerated all **648 cases across 14
+  fixtures** from Excel 16.0 build 20625 (`source: desktop-vm`,
+  `excelVersion`, `locale: en-US`); doubles now carry Excel's exact IEEE
+  values, the stale LibreOffice `argumentSeparator`/`excluded` notes are
+  removed, and the `RANK.AVG` fixture uses the `H1:H4` duplicate layout range
+  because Excel rejects array constants for the `ref` argument. Also ran a
+  clean 1-hour `FuzzFormulaEngine` campaign (31,087,949 executions) and
+  `GOMAXPROCS=8` benchmarks (`LinearChain_100k` 20.2 ms, `FanOut_100k`
+  11.8 ms, `ColumnarSum_1M` 1.25 ms).
+
+### Fixed
+
+- **Excel-oracle parity fixes** — `POWER(0,0)` (and `0^0`) now returns
+  `#NUM!` instead of `1`; `INDEX(reference,0,col)` / `INDEX(reference,row,0)`
+  return a whole-column/whole-row reference (recorded as a dynamic dependency)
+  and `INDEX(array,0,col)` returns the column/row sub-array instead of
+  `#VALUE!`, matching Excel's dynamic-array semantics.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

@@ -1,12 +1,11 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-13",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "argumentSeparator": "en-US comma in formulas; LibreOffice evaluated with semicolon",
-    "excluded": "Cases where LibreOffice diverges from documented Excel semantics remain hand tests until the Excel VM regenerates the corpus."
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -155,76 +154,76 @@
       "id": "pmt",
       "formula": "=PMT(0.08/12,10,10000)",
       "kind": "number",
-      "number": -1037.03208935915
+      "number": -1037.0320893591522
     },
     {
       "id": "pmt-zero-rate",
       "formula": "=PMT(0,10,1000)",
       "kind": "number",
-      "number": -100.0
+      "number": -100
     },
     {
       "id": "fv",
       "formula": "=FV(0.06/12,10,-200,-500,1)",
       "kind": "number",
-      "number": 2581.40337406014
+      "number": 2581.4033740601185
     },
     {
       "id": "fv-zero-rate",
       "formula": "=FV(0,10,-100,-500)",
       "kind": "number",
-      "number": 1500.0
+      "number": 1500
     },
     {
       "id": "pv",
       "formula": "=PV(0.08/12,240,500,0,0)",
       "kind": "number",
-      "number": -59777.1458511878
+      "number": -59777.14585118782
     },
     {
       "id": "nper",
       "formula": "=NPER(0.12/12,-100,-1000,10000,1)",
       "kind": "number",
-      "number": 59.6738656742946,
+      "number": 59.67386567429457,
       "tolerance": 1e-12
     },
     {
       "id": "rate",
       "formula": "=RATE(48,-200,8000)",
       "kind": "number",
-      "number": 0.00770147248823279,
-      "tolerance": 1e-07
+      "number": 0.007701472488201368,
+      "tolerance": 1e-7
     },
     {
       "id": "npv",
       "formula": "=NPV(0.1,-10000,3000,4200,6800)",
       "kind": "number",
-      "number": 1188.44341233522
+      "number": 1188.4434123352207
     },
     {
       "id": "irr",
       "formula": "=IRR(K1:K6)",
       "kind": "number",
-      "number": 0.0866309480365316,
-      "tolerance": 1e-07
+      "number": 0.08663094803652216,
+      "tolerance": 1e-7
     },
     {
       "id": "ipmt",
       "formula": "=IPMT(0.1/12,1,36,8000)",
       "kind": "number",
-      "number": -66.6666666666667
+      "number": -66.66666666666667
     },
     {
       "id": "ipmt-type1",
       "formula": "=IPMT(0.1/12,2,36,8000,0,1)",
       "kind": "number",
-      "number": -64.5332989183138
+      "number": -64.53329891831378
     },
     {
       "id": "ppmt",
       "formula": "=PPMT(0.1/12,1,36,8000)",
       "kind": "number",
-      "number": -191.470830884033
+      "number": -191.47083088403323
     },
     {
       "id": "pmt-div0",

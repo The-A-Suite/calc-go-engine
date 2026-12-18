@@ -1,12 +1,11 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-13",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "argumentSeparator": "en-US comma in formulas; LibreOffice evaluated with semicolon",
-    "excluded": "Cases where LibreOffice diverges from documented Excel semantics remain hand tests until the Excel VM regenerates the corpus."
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -155,151 +154,151 @@
       "id": "date-basic",
       "formula": "=DATE(2024,1,1)",
       "kind": "number",
-      "number": 45292.0
+      "number": 45292
     },
     {
       "id": "date-month-overflow",
       "formula": "=DATE(2024,13,1)",
       "kind": "number",
-      "number": 45658.0
+      "number": 45658
     },
     {
       "id": "year",
       "formula": "=YEAR(45292)",
       "kind": "number",
-      "number": 2024.0
+      "number": 2024
     },
     {
       "id": "month",
       "formula": "=MONTH(45292)",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "day",
       "formula": "=DAY(45292)",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "weekday-sun",
       "formula": "=WEEKDAY(45292)",
       "kind": "number",
-      "number": 2.0
+      "number": 2
     },
     {
       "id": "weekday-mon",
       "formula": "=WEEKDAY(45292,2)",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "weekday-1900-quirk",
       "formula": "=WEEKDAY(1)",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "edate-plus",
       "formula": "=EDATE(45292,1)",
       "kind": "number",
-      "number": 45323.0
+      "number": 45323
     },
     {
       "id": "edate-clamp",
       "formula": "=EDATE(45322,1)",
       "kind": "number",
-      "number": 45351.0
+      "number": 45351
     },
     {
       "id": "eomonth",
       "formula": "=EOMONTH(45292,1)",
       "kind": "number",
-      "number": 45351.0
+      "number": 45351
     },
     {
       "id": "eomonth-minus",
       "formula": "=EOMONTH(45292,-1)",
       "kind": "number",
-      "number": 45291.0
+      "number": 45291
     },
     {
       "id": "days",
       "formula": "=DAYS(45323,45292)",
       "kind": "number",
-      "number": 31.0
+      "number": 31
     },
     {
       "id": "networkdays",
       "formula": "=NETWORKDAYS(45292,45323)",
       "kind": "number",
-      "number": 24.0
+      "number": 24
     },
     {
       "id": "workday",
       "formula": "=WORKDAY(45292,5)",
       "kind": "number",
-      "number": 45299.0
+      "number": 45299
     },
     {
       "id": "time",
       "formula": "=TIME(13,45,30)",
       "kind": "number",
-      "number": 0.573263888888889
+      "number": 0.5732638888888889
     },
     {
       "id": "hour",
       "formula": "=HOUR(TIME(13,45,30))",
       "kind": "number",
-      "number": 13.0
+      "number": 13
     },
     {
       "id": "minute",
       "formula": "=MINUTE(TIME(13,45,30))",
       "kind": "number",
-      "number": 45.0
+      "number": 45
     },
     {
       "id": "second",
       "formula": "=SECOND(TIME(13,45,30))",
       "kind": "number",
-      "number": 30.0
+      "number": 30
     },
     {
       "id": "datedif-y",
       "formula": "=DATEDIF(DATE(2020,1,31),DATE(2024,3,1),\"Y\")",
       "kind": "number",
-      "number": 4.0
+      "number": 4
     },
     {
       "id": "datedif-m",
       "formula": "=DATEDIF(DATE(2020,1,31),DATE(2024,3,1),\"M\")",
       "kind": "number",
-      "number": 49.0
+      "number": 49
     },
     {
       "id": "datedif-d",
       "formula": "=DATEDIF(DATE(2020,1,31),DATE(2024,3,1),\"D\")",
       "kind": "number",
-      "number": 1491.0
+      "number": 1491
     },
     {
       "id": "datedif-md",
       "formula": "=DATEDIF(DATE(2020,1,31),DATE(2024,3,1),\"MD\")",
       "kind": "number",
-      "number": -1.0
+      "number": -1
     },
     {
       "id": "datedif-ym",
       "formula": "=DATEDIF(DATE(2020,1,31),DATE(2024,3,1),\"YM\")",
       "kind": "number",
-      "number": 1.0
+      "number": 1
     },
     {
       "id": "datedif-yd",
       "formula": "=DATEDIF(DATE(2020,1,31),DATE(2024,3,1),\"YD\")",
       "kind": "number",
-      "number": 30.0
+      "number": 30
     },
     {
       "id": "text-iso",
@@ -317,7 +316,7 @@
       "id": "value-iso",
       "formula": "=VALUE(\"2024-01-01\")",
       "kind": "number",
-      "number": 45292.0
+      "number": 45292
     }
   ]
 }

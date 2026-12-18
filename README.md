@@ -148,11 +148,12 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   rich-text run preservation, and source table XML preservation with range
   patching.
 - **Verification** — 339 Go test functions across 88 `_test.go` files,
-  `-race` coverage, 648 checked-in golden fixture cases across 14 JSON
-  fixtures (`TestGoldenCorpusSize` enforces the 500+ gate), a 12-file
+  `-race` coverage, 648 checked-in Excel-authored golden fixture cases across
+  14 JSON fixtures generated from desktop Microsoft Excel 16.0 via
+  `tools/oracle` (`TestGoldenCorpusSize` enforces the 500+ gate), a 12-file
   LibreOffice-generated `.xlsx` corpus with round-trip/reopen verification,
-  5 fuzz targets (including engine `FuzzFormulaEngine`, 1.52M-execution
-  campaign clean), 12 benchmarks (`BenchmarkVLookupTable_50k`,
+  5 fuzz targets (including engine `FuzzFormulaEngine`, 31.1M-execution
+  1-hour campaign clean), 12 benchmarks (`BenchmarkVLookupTable_50k`,
   `BenchmarkDynamicArraySpill_10k`, the §12.2 v4 targets now met:
   `BenchmarkLinearChain_100k` ~19–21 ms, `BenchmarkFanOut_100k` ~11–12 ms,
   `BenchmarkColumnarSum_1M` ~1.2 ms, and the Production Readiness blocker
@@ -170,9 +171,10 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   the strict §12.2 benchmarks are implemented (`BenchmarkLinearChain_100k`
   ~19–21 ms, `BenchmarkFanOut_100k` ~11–12 ms, `BenchmarkColumnarSum_1M`
   ~1.2 ms).
-- Remaining Prod-ready release-gate work: an external multi-version Excel
-  corpus (10+ files) and a 500+ Excel-authored golden corpus, plus final
-  Production Readiness Blockers sign-off on reference hardware. UX-5 delivered
+- Remaining Prod-ready release-gate work: an external real-world/multi-version
+  Excel `.xlsx` corpus (10+ files) and final Production Readiness Blockers
+  sign-off on reference hardware. The 500+ Excel-authored golden corpus is now
+  generated from desktop Excel via `tools/oracle`. UX-5 delivered
   streaming worksheet decoding, shared-formula compression on write, engine
   fuzzing (1.52M exec clean), a 12-file LibreOffice corpus with round-trip and
   opt-in reopen verification, all seven missing blocker benchmarks (local

@@ -1,11 +1,12 @@
 {
   "meta": {
-    "source": "libreoffice-headless-24.2.7.2",
-    "role": "differential-smoke (TEST-ORACLE secondary oracle; Excel VM is the final gate, ADR-0007)",
-    "generated": "2026-12-18",
-    "locale": "en-US",
     "dateSystem": "1900",
-    "group": "info-logical"
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "group": "info-logical",
+    "locale": "en-US",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "source": "desktop-vm"
   },
   "layout": [
     {
@@ -474,14 +475,14 @@
       "id": "if-true",
       "formula": "=IF(TRUE,1,2)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "if-false",
       "formula": "=IF(FALSE,1,2)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
@@ -500,14 +501,14 @@
       "id": "if-nested",
       "formula": "=IF(FALSE,1,IF(TRUE,2,3))",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "if-error-branch",
       "formula": "=IF(TRUE,1,1/0)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
@@ -520,7 +521,7 @@
       "id": "iferror-pass",
       "formula": "=IFERROR(42,\"err\")",
       "kind": "number",
-      "number": 42.0,
+      "number": 42,
       "tolerance": 1e-12
     },
     {
@@ -539,14 +540,14 @@
       "id": "ifs",
       "formula": "=IFS(FALSE,1,TRUE,2,TRUE,3)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "ifs-match-first",
       "formula": "=IFS(1>2,10,3>2,20)",
       "kind": "number",
-      "number": 20.0,
+      "number": 20,
       "tolerance": 1e-12
     },
     {
@@ -733,42 +734,42 @@
       "id": "type-number",
       "formula": "=TYPE(1)",
       "kind": "number",
-      "number": 1.0,
+      "number": 1,
       "tolerance": 1e-12
     },
     {
       "id": "type-text",
       "formula": "=TYPE(\"a\")",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "type-error",
       "formula": "=TYPE(1/0)",
       "kind": "number",
-      "number": 16.0,
+      "number": 16,
       "tolerance": 1e-12
     },
     {
       "id": "type-array",
       "formula": "=TYPE({1,2})",
       "kind": "number",
-      "number": 64.0,
+      "number": 64,
       "tolerance": 1e-12
     },
     {
       "id": "error-type-div0",
       "formula": "=ERROR.TYPE(1/0)",
       "kind": "number",
-      "number": 2.0,
+      "number": 2,
       "tolerance": 1e-12
     },
     {
       "id": "error-type-na",
       "formula": "=ERROR.TYPE(NA())",
       "kind": "number",
-      "number": 7.0,
+      "number": 7,
       "tolerance": 1e-12
     },
     {
