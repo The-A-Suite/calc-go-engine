@@ -10,6 +10,218 @@ release policy.
 
 ### Added
 
+- **v4 full spec** — two-tier `storage.TransientSlab`/`DurableSlab` with
+  visited-set `CopyPromoteHandle`/`SlabPromoter` (VM arrays and lambda
+  closures live in the per-run transient slab; committed spill `ArrayMatrix`
+  handles allocate durable slots), undo/redo pin sets
+  (`PreSlabPins`/`PostSlabPins`) with redo-tail reclamation, and
+  `formula.CopyPromoteArrayHandle`; `storage.ColumnSegment` promotion of
+  numeric/empty vertical runs, non-numeric split/demotion, spill-blocking,
+  structural row/column/sheet re-indexing, copy-on-write snapshot
+  descriptors, segment-backed `RangeStats`/`ScanRange` loops, and
+  `engine.RangeView`/`RangeBlock`/`ForEachBlock` with `BlockColumnSegment`/
+  `BlockTileSpan` and `SegOffset` invariants; lock-free per-worker
+  work-stealing chunk queues and small-layer sequential merging; and
+  `WorkerSteals`/`AllocBytesPerRecalc` populated in `EngineStats`. §12.2
+  targets now met locally: `BenchmarkLinearChain_100k` ~19–21 ms (<25 ms),
+  `BenchmarkFanOut_100k` ~11–12 ms (<20 ms), `BenchmarkColumnarSum_1M`
+  ~1.2 ms (<5 ms). Added tests for slab copy-promotion, segments,
+  `RangeView.ForEachBlock`, durable spill pinning/reclamation, work stealing,
+  and stats plumbing. `Calculate` now publishes snapshots on demand via
+  `PublishSnapshot` while previously published snapshots remain immutable
+  through tile/segment copy-on-write (previously each wave copied full tile
+  and formula maps and marked every tile shared).
+- **Golden corpus expansion & function parity** — expanded the LibreOffice
+  differential-smoke golden fixtures from 166 to **648 cases across 14 JSON
+  fixtures** (math, stats, criteria, text, date/time, lookup, financial, and
+  info/logical families) with `TestGoldenCorpusSize` enforcing the 500+ case
+  gate. Added `QUOTIENT`, `EVEN`, `ODD`, `FACTDOUBLE`, `COMBIN`, `PERMUT`,
+  `RADIANS`, `DEGREES`, `SIN`/`COS`/`TAN`/`ASIN`/`ACOS`/`ATAN`/`ATAN2`/
+  `SINH`/`COSH`/`TANH`, `AVEDEV`, `DEVSQ`, and `LOOKUP` (vector and array
+  forms), bringing the registry to 245 functions. Fixed `YEARFRAC` basis 1 to
+  average every calendar year spanned inclusive, allowed `LEFT`/`RIGHT` to
+  omit `num_chars` (default 1), and made `INDEX` accept a `0` row/column index
+  on single-row/single-column references. Added a `SheetResolver` to the
+  golden runner's `mapSource` so sheet-qualified `INDIRECT` fixtures resolve.
+- **Prod-ready hardening** — added engine `FuzzFormulaEngine` driving random
+  formula/edit/spill/undo/redo sequences on a 1-worker and an 8-worker workbook
+  with outcome/state equality, fixed-seed RNG/clock reproducibility, and
+  incremental-vs-cold recalculation parity (the parse/eval target was renamed
+  `FuzzFormulaParseEval`); a 1,522,613-execution fuzz campaign completed with
+  zero panics or invariant violations. Added a 12-file LibreOffice 24.2
+  generated `.xlsx` corpus under `xlsx/testdata/corpus/` with
+  `TestCorpusRoundTrip` (two-pass idempotence) and opt-in
+  `TestCorpusLibreOfficeReopen` (`CALC_XLSX_CORPUS_REOPEN=1`). Added the
+  remaining Production Readiness blocker benchmarks: `BenchmarkCellValueAlloc`,
+  `BenchmarkTileGet`, `BenchmarkObjSlabAlloc`,
+  `BenchmarkCancellationLatency`, `BenchmarkMemory_1M`,
+  `BenchmarkUndoRedoStackTruncation`, and `BenchmarkInternerGrowth`; measured
+  ~18.03 MB live heap and 0.02 ms GC pause for a dense 1M-cell workbook,
+  ~11–43 µs average cancellation latency, ~80 KB interned bytes under a 128 KB
+  ceiling across 1M formula edits, and ~264 KB heap growth over 10k
+  edit/undo/edit cycles.
+- **UX-5 large workbook & hardening** — worksheet XML is now decoded with a
+  streaming `encoding/xml` token reader (`xlsx/stream.go`) instead of a full
+  worksheet DOM: pass one collects sheet metadata, shared-formula masters,
+  dynamic-array anchors, and table parts while skipping values, and pass two
+  applies rows/cells; unknown sheet child elements are collected from the same
+  ZIP read and table parts are registered without re-reading or re-unmarshaling
+  the worksheet. The writer now compresses translation-equivalent formula runs
+  along rows or columns into size-gated `t="shared"` master/slave groups
+  (`xlsx/shared.go`), excluding array/opaque formulas and verifying round-trip
+  translation before emitting. Added fuzz targets `FuzzFormulaEngine`,
+  `FuzzStreamWorksheet`, `FuzzOOXMLTextRoundTrip`, and `FuzzReadArchive`, plus a
+  3,000-row streaming test, shared-formula compression tests, short-formula
+  non-compression check, and malformed-XML rejection test.
+- **UX-4 formatting & analysis** — structured display-format metadata
+  (`format.FormatMeta`, `SectionMeta`, `FormatColor`, `DisplayResult`,
+  `CompileFormat`/`CompileFormatCached`, `DisplayNumber`/`DisplayText`) covering
+  colors, conditional-section conditions, accounting `_` padding, and `*` fill;
+  engine `Workbook.Display`/`Snapshot.Display` (and `DisplayWithOptions`) return
+  rendered text plus selected-section metadata and support locale
+  `Decimal`/`Thousands` separators for currency/number grouping. Added a
+  bounded compiled-format LRU cache (default 256 entries, configurable,
+  stats/clear APIs) and calendar systems: arithmetic Hijri (`[$-1070000]`),
+  Thai Buddhist (`[$-41E]`), and Japanese era parity for `[$-411]`/explicit
+  `CalendarJapanese`, with `Locale.Calendar`, `Thai`, and `Hijri` locale tables.
+  What-if analysis gained `GoalSeekWithOptions` (tolerance, iterations, initial
+  step, expansion bound, explicit derivative-free brackets), 1D/2D data tables
+  (`DataTable`, `SetDataTable`/`DeleteDataTable`/`DataTables`, `=TABLE(...)`
+  detection in `SetArrayFormula`, body evaluation through an overlay evaluator,
+  `CalcAutoExceptTables` deferral until `RecalculateTables`/explicit
+  `Calculate`, structural-edit shifts, `.calcbin` round-trip), and named
+  scenarios (`Scenario`, `SetScenario`/`DeleteScenario`/`Scenarios`,
+  `EvaluateScenario`/`ApplyScenario`/`EvaluateScenarios`) evaluated on
+  copy-on-write state with restoration.
+- **UX-3 formula parity & diagnostics** — whole-column/whole-row references
+  (`A:A`, `1:1`, `$A:$C`, `Sheet2!1:3`) across parsing, compilation,
+  evaluation, `ShiftFormula`, structural/cross-sheet rewriting, `INDIRECT`,
+  and A1↔R1C1 translation (`ToR1C1`/`FromR1C1` row/column shorthand
+  `C1`/`R1`/`C1:C3`/`R1:R3`). Parenthesized union references
+  (`(A1:A2,B1:B2)`) make `AREAS` multi-area aware and feed iteration-based
+  functions; `CELL("filename")` reports `path\[workbook]Sheet` through
+  `Workbook.SetFileName`/`FileName`/`SheetName` (and `xlsx.Open`), and
+  `CELL("format")` now classifies date/time formats as `D1`–`D9`. Formula parse
+  errors are `*formula.ParseError` values carrying `Message`, `Source`, `Pos`,
+  `Line`, `Col`, and `Context`. New diagnostics APIs: `Workbook.Precedents`,
+  `Workbook.Dependents`, and `Workbook.SpillBlocker`/
+  `Snapshot.SpillBlocker` (reporting the cell blocking a `#SPILL!` anchor).
+  Locale tables gained `InputLocale.ErrorAliases` for localized error literals
+  (`#WERT!`, `#BEZUG!`, `#NV`, `#VALEUR!`, `#NOM?`, `#NOMBRE!`, …),
+  expanded German/French function aliases, and localized error round-tripping
+  in `TranslateLocalized`/`ToLocalized`.
+- **UX-2 editing & clipboard primitives** — `PasteSpecial` (`PasteOptions`:
+  values, formulas, formats, column widths, transpose, skip blanks; presets
+  `PasteAll`/`PasteValues`/`PasteFormats`/`PasteFormulas`), `ClearContents`,
+  `ClearFormats`, `FillSeries` (`FillAuto`/`FillCopy`/`FillLinear`/`FillDays`/
+  `FillWeekdays`/`FillMonths`/`FillYears`, formula pattern translation, month
+  names, year/month/day series), `SortRange` (stable multi-key sort with blanks
+  last and formula translation), and `FindAll`/`FindReplace` (case/whole-cell
+  matching, value and formula-text modes with parse rollback). Cross-sheet
+  `MoveRange` now rewrites references with qualified destination sheets and
+  re-qualifies moved formulas' external references
+  (`formula.RewriteMoveTo`/`RewriteMovedFormula`). Grouped undo commands
+  (`BeginUndoGroup`/`EndUndoGroup`/`InUndoGroup`) and an optional undo depth
+  cap (`SetUndoDepthLimit`/`UndoDepthLimit`) were added; paste/fill/clear/sort/
+  replace commands use user-facing names (`Paste`, `Fill`, `Clear`, `Sort`,
+  `Replace`). Editing semantics now cover merged cells (`MergeCells`/
+  `UnmergeCells`, writes to any merged cell redirect to the anchor),
+  sheet visibility (`SetSheetVisibility`: visible/hidden/veryHidden with at
+  least one visible sheet), hidden rows/columns (`SetRowHidden`/`SetColHidden`,
+  shifted by structural edits, feeding new `SUBTOTAL` nested-subtotal and
+  `AGGREGATE` hidden-row option semantics), and protection flags
+  (`SetSheetProtected`/`SetWorkbookStructureProtected`, returning
+  `ErrSheetProtected`/`ErrWorkbookProtected`). New metadata round-trips through
+  `.xlsx` (`state`, `hidden`, `sheetProtection`, `workbookProtection`) and
+  `.calcbin`.
+- **UX-1 recalculation architecture** — incremental dirty-set recalculation
+  with a lazily built reverse precedence index (`cellReaders`, tile-bucketed
+  range readers, defined-name/structured-ref/lambda expansion), conservative
+  dirty-closure propagation, and full-wave fallback for volatile/dynamic
+  (`RAND`/`RANDBETWEEN`/`RANDARRAY`/`NOW`/`TODAY`/`OFFSET`/`INDIRECT`) formulas
+  and array/spill/CSE workbooks (`Program.Volatile` compile-time marking).
+  New `CalcMode` (`CalcManual` default, `CalcAuto`, `CalcAutoExceptTables`) with
+  `SetCalcMode`/`CalcMode`, `BeginBatch`/`CommitBatch`/`BatchDepth` coalescing,
+  `RecalculateTables`, and live `EngineStats.PendingDirtyCount`. New
+  `SetPrecisionAsDisplayed`/`PrecisionAsDisplayed` rounds numeric inputs and
+  formula/spill results to the cell's displayed precision via
+  `format.RoundToFormat` (percent/scale aware), persists in `.calcbin`, and
+  reads/writes xlsx `<calcPr precisionAsDisplayed="1">`. Repeat `Calculate` calls
+  with no pending dirty work are no-op waves that still advance the epoch.
+- **UX-0 fidelity foundations** — unsupported `.xlsx` formulas are preserved as
+  opaque formulas (`Workbook.SetOpaqueFormula(coord, text, cached)`,
+  `Snapshot.OpaqueFormulas`) with cached values instead of being replaced by
+  values; `FormulaText`/`FORMULATEXT`/`ISFORMULA` recognize them, and
+  structural edits/copy/move/undo/redo/`.calcbin` carry them (best-effort
+  reference rewriting when the lexer can parse the text). Rich-text string runs
+  (`<r><rPr>…`) from shared strings and inline strings are preserved per cell
+  (`SetCellRichText`/`CellRichText`, `Snapshot.RichText`) and written back
+  verbatim, with overwrites clearing metadata. Original table XML is retained
+  in `PackageExtras.TableXML` and written back with `id`/`ref`/`name`/
+  `displayName`/header/totals attributes patched from the live table (preserving
+  table styles, AutoFilter state, and calculated-column formulas), falling back
+  to generated XML only when the column model changes.
+- **Structural edits** — transactional `Workbook.InsertRows`, `DeleteRows`,
+  `InsertCols`, `DeleteCols`, and `DeleteSheet`. Cells, formulas, styles,
+  merges, column widths, row heights, freeze panes, tables, CSE footprints, and
+  defined names are shifted; formulas and name bodies are rewritten through new
+  `formula.RewriteInsert`/`RewriteDelete`/`RewriteDeleteSheet` token-level
+  rewriters (relative and absolute references move, deleted references become
+  `#REF!`, ranges shrink/expand, and `#` spill operators collapse with
+  `#REF!`); spill footprints re-spill through automatic recalculation.
+- **Copy/paste & cut/paste** — `CopyRange` translates relative references with
+  `formula.ShiftFormula` (preserving `$` markers/sheet qualifiers) and copies
+  styles; `MoveRange` moves cells and rewrites all workbook precedents via
+  `formula.RewriteMove`. Both reject writes into active spill ghosts with
+  `ErrSpillProtected` and recalculate transactionally.
+- **Undo/redo** — copy-on-write `EditCommand` history (`Undo`, `Redo`,
+  `CanUndo`, `CanRedo`, `UndoDepth`, `LastCommand`, `ClearHistory`,
+  `SetUndoEnabled`/`UndoEnabled`) with `PrePins`/`PostPins` spill/CSE anchors.
+  Single-cell edits store sparse deltas; structural edits/goal seek snapshot
+  full mutable state with shared tiles cloned on write. New edits truncate and
+  release the redo tail. Undo/redo restore state and recalculate.
+- **Goal seek** — `Workbook.GoalSeek(target, goal, changing)` runs Brent's
+  method with outward bracket expansion around the current input (100
+  iterations, 1e-7 tolerance), commits the solved input and recalculation, and
+  restores the pre-solve state on `ErrGoalSeekNoRoot` or other errors.
+- **Telemetry & patch metadata** — `Patch`/`RecalcPatch` now carry
+  `SchemaVersion`, `Epoch`, `DurationNs`, `DirtyCount`, and `EvalCount`; new
+  `EngineStats`/`SheetCalcStats` (`Workbook.Stats()`) report dirty nodes,
+  evaluation count, lookup-cache hits, max SCC size, passes, workers, spill
+  anchors, timing, and cancellation state. `VM.LookupCacheHits` exposes
+  per-wave lookup hash hits.
+- **`.calcbin` snapshot cache** — `MarshalCalcBin`/`UnmarshalCalcBin` plus
+  `SaveCalcBin`/`OpenCalcBin` serialize sheets, cells, formulas, styles,
+  layout metadata, names, tables, spills/CSE footprints, settings, and package
+  extras behind a header carrying magic, format version, cell-value layout
+  version, `MaxArrayCells`, `formula.FuncTableHash()`, and a SHA-256 payload
+  checksum (`ErrCalcBinVersion`, `ErrCalcBinCorrupt`).
+- **`.xlsx` fidelity upgrades** — `_xHHHH_` decode/encode (including literal
+  `_x005F_` escapes) across shared/inline/`t="str"` strings, formulas, and
+  defined names; `xml:space="preserve"` whitespace preservation; future-function
+  prefix restoration on write via `formula.RestoreFuturePrefixes` (no double
+  prefixes); `calcChain.xml` omission; and `engine.PackageExtras` passthrough
+  of unknown ZIP parts, content-type defaults/overrides, root/workbook/sheet
+  relationships (keeping IDs and `TargetMode`), and raw unknown
+  worksheet/workbook XML elements (`conditionalFormatting`, `dataValidations`,
+  `hyperlinks`, `drawing`, `sheetPr`, `extLst`, …) with collision-free
+  relationship ID allocation for generated tables.
+- **Advanced date formatting** — LCID tag overrides (`[$-409]` English,
+  `[$-407]` German, `[$-40C]` French, `[$-411]` Japanese, `[$-804]` Chinese
+  Simplified, `[$-404]` Chinese Traditional, `[$-412]` Korean), CJK `aaa`/`aaaa`
+  weekday tokens, Japanese Emperor Era formatting (`[$-1010411]ggge"年"m"月"d"日"`,
+  Reiwa/Heisei/Showa/Taisho/Meiji) via `g`/`gg`/`ggg` and `e` tokens, new
+  exported locales (`Japanese`, `Chinese`, `ChineseTraditional`, `Korean`), and
+  `#VALUE!` from `TEXT()` for unsupported non-Gregorian calendars. `Locale`
+  gains a `CJK` flag.
+- **v5 tests** — `formula/rewrite_test.go` (insert/delete/move/sheet-delete
+  rewrite, future prefixes, function-table hash),
+  `formula/v5_format_test.go`, `engine/v5_structure_test.go` (structural
+  edits, spills, sheet delete/undo, copy/move, undo/redo/truncation, goal
+  seek), `engine/v5_stats_test.go` (stats/patch metadata, `.calcbin` round-trip
+  and corruption/version checks), `pkg/format/v5_test.go` (CJK/locale/era), and
+  `xlsx/v5_test.go` (ZIP passthrough, `_xHHHH_`, future prefixes, shared
+  formulas with structural edits).
 - **Iterative circular-reference solver** — `Workbook.SetIterative(enabled,
   maxIterations, maxChange)` / `Iterative()` (defaults 100 iterations, 0.001
   delta), xlsx `<calcPr iterate iterateCount iterateDelta>` round-tripping, and
@@ -265,6 +477,22 @@ release policy.
 
 ### Fixed
 
+- **Fuzzing and corpus hardening fixes** — undoing an overlapping CSE array
+  footprint no longer clears formulas/cells owned by another active spill or
+  CSE array record; full-state undo/redo recompiles a missing formula program
+  when redo restores a formula cell; SCC scheduling ignores edges to cells
+  outside the current wave and missing-program conditions return errors instead
+  of panicking; failed `SetArrayFormula` replacements no longer clear the
+  existing footprint before validation; spill blocking treats CSE array
+  footprints as occupied independent of commit order and spill cleanup
+  preserves cells owned by another spill/CSE footprint; `SEQUENCE` and
+  `RANDARRAY` poll cancellation before and during array generation (bringing
+  cancellation latency under 500 µs); and the `.xlsx` writer emits style-only
+  empty cells (`<c r="..." s="..."/>`) so styled blank cells round-trip.
+- `encodeOOXMLText` now escapes literal `_xHHHH` prefixes even without a
+  trailing underscore, so a following escaped control character cannot complete
+  an unintended `_xHHHH_` sequence on decode (found by
+  `FuzzOOXMLTextRoundTrip`).
 - Compiled formula programs are cached per (formula text, sheet), so the same
   formula text on different sheets no longer shares relative references.
 - `PMT` with `nper = 0` now returns `#NUM!` (oracle-verified) instead of
@@ -272,16 +500,15 @@ release policy.
 
 ### Known limitations
 
-- Defined-name bodies that require `LAMBDA` or other syntax the parser does
-  not accept are skipped on `.xlsx` import rather than failing the file; names
-  in call position (`MyName(5)`) wait for v3.
+- Defined-name bodies that use syntax the parser does not accept are skipped
+  on `.xlsx` import rather than failing the file.
 - Workbook-level names compile unqualified cell references against Sheet1;
   write sheet-qualified bodies (`Sheet1!A1`) for portable global names.
 - Three-dimensional ranges across sheets (`Sheet1:Sheet3!A1`) are rejected;
   cross-sheet rectangles on a single sheet are supported.
 - Styles are preserved for imported workbooks, but authoring brand-new styles
-  is not supported until a style builder lands; hidden rows/columns and outline
-  levels are not modeled yet.
+  is not supported until a style builder lands; outline levels are not modeled
+  yet.
 - Row heights round-trip only for rows that contain cells; a custom height on a
   completely empty row is dropped.
 - Table definitions round-trip name, range, header/totals rows, and column
@@ -298,17 +525,11 @@ release policy.
   ranges expose only evaluated values.
 - `RAND`/`RANDBETWEEN`/`RANDARRAY` are deterministic from `(workbook seed,
   epoch, anchor)` by design rather than OS entropy; use `Workbook.SetSeed` to
-  vary streams. `CELL` covers common metadata info types; `CELL("filename")`,
-  alignment, and protection metadata are not modeled, and `CELL("format")` is a
-  summary-code approximation.
-- v4 concurrency covers deterministic worker-pool layer evaluation, iterative
-  SCC solving, cooperative cancellation with rollback, closure dependency edges,
-  and range numeric scan fast paths. Still deferred: two-tier
-  `TransientSlab`/`DurableSlab` copy-promotion with pin sets, promoted
-  `ColumnSegment` storage/`BlockColumnSegment`, `PrecisionAsDisplayed`,
-  `CalcManual`/`CalcAutoExceptTables` dirty batching, and
-  `EngineStats`/OTel telemetry. Benchmark baselines are recorded, but the
-  architecture's strict latency targets are not all met yet.
+  vary streams. `CELL` covers common metadata info types including
+  `CELL("filename")` and `D1`–`D9` date/time classification in
+  `CELL("format")`; alignment and protection metadata are not modeled.
+- OpenTelemetry span export is deferred to preserve the zero-dependency rule;
+  telemetry is exposed through `EngineStats`/`RecalcPatch`.
 - Dynamic-array spills, CSE array formulas, `LET`/`LAMBDA`, and combinators are
   evaluated in sequential passes or parallel ready layers; blocked spill
   anchors retry on each full `Calculate`. `#` accepts single-cell anchors,
@@ -324,8 +545,8 @@ release policy.
   `MaxTailIterations`, both returning `#NUM!` on exhaustion. Lambda-valued
   defined names are callable only when the name exists at formula compile time
   (re-set the formula after adding a new name).
-- `NUMBERVALUE` defaults to the en-US `.`/`,` separators; the locale seam
-  arrives with the v2 input-locale work.
+- `NUMBERVALUE` follows the VM input-locale separators (defaulting to en-US
+  `.`/`,`) and accepts explicit separator overrides.
 
 ## [0.1.0] - 2026-12-13
 
