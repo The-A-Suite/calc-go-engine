@@ -7,7 +7,7 @@ formula parsing and evaluation, a workbook model with dependency-driven
 recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
 
 > This project is a work in progress. Capabilities are delivered version by
-> version (see [`docs/VERSIONS.md`](docs/VERSIONS.md)). Expect incomplete
+> version (see [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)). Expect incomplete
 > features; incompatible public API changes follow
 > [`VERSIONING.md`](VERSIONING.md). Do not use it in production yet.
 
@@ -65,6 +65,12 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   `GoalSeekWithOptions` (`#REF!`/rollback safety, explicit brackets), 1D/2D
   `{=TABLE(...)}` data tables (`CalcAutoExceptTables` deferral, `.calcbin`
   round-trip), and named scenario evaluation with state restoration.
+- **App/analytics enablement** — JSON-friendly patch and viewport projections
+  (`EncodePatch` → `PatchUpdate`/`CellUpdate`/`CellValueData`;
+  `ViewportCells` → sparse `DisplayCell` with resolved values, display text,
+  and JSON-tagged format metadata), plus an optional zero-dependency `columnar`
+  package for nullable typed columns, filter/select/take/sort, aggregates,
+  grouped aggregation, and snapshot range/Excel-table bridges.
 - **Persistence** — versioned `.calcbin` binary snapshots
   (`MarshalCalcBin`/`UnmarshalCalcBin`, `FuncTableHash`, SHA-256 checksum) and
   `.xlsx` unknown-part passthrough.
@@ -147,7 +153,7 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   preservation of unsupported formulas with their cached values, per-cell
   rich-text run preservation, and source table XML preservation with range
   patching.
-- **Verification** — 341 Go test functions across 88 `_test.go` files,
+- **Verification** — 352 Go test functions across 92 `_test.go` files,
   `-race` coverage, 648 checked-in Excel-authored golden fixture cases across
   14 JSON fixtures generated from desktop Microsoft Excel 16.0 via
   `tools/oracle` (`TestGoldenCorpusSize` enforces the 500+ gate), a 12-file
@@ -161,7 +167,8 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   `BenchmarkDynamicArraySpill_10k`, the §12.2 v4 targets now met:
   `BenchmarkLinearChain_100k` ~19–21 ms, `BenchmarkFanOut_100k` ~11–12 ms,
   `BenchmarkColumnarSum_1M` ~1.2 ms, and the Production Readiness blocker
-  benchmarks), and CI.
+  benchmarks), a repeatable multi-trial sign-off harness
+  (`go run ./tools/benchsignoff`), and CI.
 
 ## Not implemented yet
 
@@ -184,13 +191,17 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   delivered streaming worksheet decoding, shared-formula compression on write,
   engine fuzzing, the 12-file LibreOffice corpus, all seven missing blocker
   benchmarks (local targets met), and the fuzz/corpus-found fixes (see
-  [`docs/implementation-plan.md`](docs/implementation-plan.md#post-v5-excel-ux-improvement-track)).
+  [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md#5-post-v5-excel-ux-track-implemented)).
 - Incremental recalculation excludes workbooks containing volatile/dynamic
   formulas or array/spill/data-table footprints (they use full waves).
   `CalcAutoExceptTables` defers data-table bodies until `RecalculateTables` or
   an explicit `Calculate`. OOXML `<f t="dataTable">` parts are not converted to
   engine data-table metadata (xlsx body cells round-trip as values), and named
   scenarios are in-memory only.
+- `columnar` tables are optional in-memory analytics views (float64/bool/string
+  columns, null masks); they are not formula-addressable and are not persisted
+  by `.xlsx`/`.calcbin`. The serialization/viewport APIs are read-only
+  projections; the Wails/UI app track remains a separate repository.
 - `PasteSpecial` transposition of cells containing formulas returns an error
   (values/formats transpose freely); protection flags are enforced
   headlessly but password hashes are not modeled, and hidden-column metadata is
@@ -200,7 +211,7 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   sheet XML that reference non-hyperlink relationships rely on their original
   relationship IDs; generated tables avoid those IDs.
 
-See [Known limitations](DOCUMENTATION.md#17-known-limitations) for details.
+See [Known limitations](docs/PROJECT_DOCUMENTATION.md#17-known-limitations) for details.
 
 ***
 
@@ -216,6 +227,7 @@ go build ./...
 go vet ./...
 go test ./...
 go test -race ./...
+go run ./tools/benchsignoff   # repeatable multi-trial benchmark sign-off
 ```
 
 ## Quick start
@@ -256,7 +268,8 @@ if err == nil {
 | Package      | Purpose                                                      |
 | ------------ | ------------------------------------------------------------ |
 | `cell`       | Coordinates, values, coercion, error codes, date serials     |
-| `engine`     | Workbook, calculation, defined names, styles, sheet metadata |
+| `columnar`   | Optional nullable typed column tables for analytics          |
+| `engine`     | Workbook, calculation, names, styles, sheet metadata        |
 | `formula`    | Lexer, parser, compiler, VM, built-ins                       |
 | `intern`     | Concurrent string interner                                   |
 | `pkg/format` | Excel number/date/text formatter                             |
@@ -265,16 +278,20 @@ if err == nil {
 
 ## Documentation
 
-- [DOCUMENTATION.md](DOCUMENTATION.md) — complete project reference: all
-  packages, APIs, functions, opcodes, tests, and limitations.
-- [ARCHITECTURE.md](ARCHITECTURE.md) — concise architecture summary.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — build/test workflow, adding a built-in
+- [Project Specifications](docs/PROJECT_SPECIFICATIONS.md) — functional and
+  non-functional requirements, UI/UX design, data storage design, API spec.
+- [Architecture and Structure](docs/ARCHITECTURE_AND_STRUCTURE.md) — system
+  design, package/module structure, subsystem architecture.
+- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) — v1–v5 roadmap, gates,
+  current status, remaining work.
+- [Test Plan + Test Cases](docs/TEST_PLAN.md) — oracle strategy, golden/corpus
+  fixtures, fuzzing, benchmarks, full test inventory.
+- [Project Documentation](docs/PROJECT_DOCUMENTATION.md) — complete reference:
+  all packages, APIs, functions, opcodes, tests, and limitations.
+- [Contributing](CONTRIBUTING.md) — build/test workflow, adding a built-in
   function, golden oracle, and corpus conventions.
-- [Architecture specification](docs/calc-go-engine-architecture.md)
-- [Version roadmap](docs/VERSIONS.md)
-- [v1 scope boundary](docs/V1-SCOPE.md)
-- [Test oracle strategy](docs/TEST-ORACLE.md)
 - [Changelog](CHANGELOG.md)
+- [Versioning Policy](VERSIONING.md)
 
 ## Versioning
 

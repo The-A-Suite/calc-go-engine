@@ -60,8 +60,10 @@ Every new built-in function must satisfy the contributor checklist:
    input/output examples** and add corresponding Excel-verified golden/unit
    test cases.
 
-Also update the function list in [`README.md`](README.md) and
-[`DOCUMENTATION.md`](DOCUMENTATION.md) when the registered count changes.
+Also update the function list in [`README.md`](README.md),
+[`docs/PROJECT_SPECIFICATIONS.md`](docs/PROJECT_SPECIFICATIONS.md), and
+[`docs/PROJECT_DOCUMENTATION.md`](docs/PROJECT_DOCUMENTATION.md) when the
+registered count changes.
 
 ## Golden fixtures and the Excel oracle
 
@@ -70,10 +72,20 @@ ground truth**, not hand-tuned expectations. Each fixture has:
 
 ```json
 {
-  "meta": { "source": "desktop-vm", "excelVersion": "16.0 (build 20625)", "locale": "en-US", "dateSystem": "1900" },
-  "layout": { "A1": 1 },
+  "meta": {
+    "source": "desktop-vm",
+    "role": "ground truth (Microsoft Excel desktop via Windows VM, ADR-0007)",
+    "excelVersion": "16.0 (build 20625)",
+    "generated": "2026-12-18",
+    "locale": "en-US",
+    "dateSystem": "1900"
+  },
+  "layout": [
+    {"coord": "F1", "kind": "number", "number": 1},
+    {"coord": "H1", "kind": "text", "text": "alpha"}
+  ],
   "cases": [
-    { "id": "add-basic", "formula": "=1+2", "kind": "number", "value": 3 }
+    { "id": "add-basic", "formula": "=1+2", "kind": "number", "number": 3 }
   ]
 }
 ```
@@ -147,5 +159,5 @@ expected worksheet/chart counts.
 - [ ] Golden fixtures regenerated via the Excel oracle when formula semantics change
 - [ ] `.xlsx` changes verified with `TestCorpusRoundTrip`/`TestRealWorldCorpusRoundTrip`
       and, when available, `./tools/oracle/reopen.sh`
-- [ ] Public API Godoc, `README.md`, `DOCUMENTATION.md`, and `CHANGELOG.md`
-      updated where needed
+- [ ] Public API Godoc, `README.md`, `docs/PROJECT_DOCUMENTATION.md`, and
+      `CHANGELOG.md` updated where needed

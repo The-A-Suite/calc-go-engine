@@ -10,6 +10,24 @@ release policy.
 
 ### Added
 
+- **Serialization-friendly patch/viewport API** — added `CellValueData`,
+  `CellUpdate`, `PatchUpdate`, and `DisplayCell` JSON-ready DTOs;
+  `Workbook.EncodePatch`/`Snapshot.EncodePatch` resolve interned strings and
+  error literals; `Workbook.ViewportCells`/`Snapshot.ViewportCells` return
+  sparse row-major formatted cells for visible ranges; `pkg/format` display
+  metadata structs (`FormatColor`, `SectionMeta`, `FormatMeta`,
+  `DisplayResult`) now carry JSON tags.
+- **Benchmark sign-off harness** — added `tools/benchsignoff`, which pins
+  `GOMAXPROCS` (default 8), runs configurable multi-trial benchmark suites,
+  parses standard/custom metrics into min/median/mean/max, checks §12.2 and
+  Production Readiness targets on the worst trial, records hardware/governor/
+  thermal context, and supports text/JSON/report-file output.
+- **Optional columnar analytics package** — added zero-dependency `columnar`
+  with immutable nullable typed columns (float64/bool/string), builders,
+  validity bitmasks, accessors/statistics, `Select`/`Filter`/`Take`/`SortBy`,
+  and `GroupBy` (`AggCount`/`AggSum`/`AggMin`/`AggMax`/`AggMean`); added
+  `Snapshot.ColumnarTable` (range type inference) and
+  `Snapshot.ColumnarTableFromTable` (Excel table data rows) bridges.
 - **Real-world `.xlsx` corpus** — added 21 Apache POI workbooks (Apache-2.0,
   listed in `xlsx/testdata/corpus_real/SOURCES.json`) covering charts/chart
   sheets, pivot tables, tables, comments, validations, shared formulas,
@@ -21,9 +39,12 @@ release policy.
   desktop Excel via the WinApps/FreeRDP RemoteApp; all 33 reopen cleanly on
   Excel 16.0 build 20625.
 - **Supporting docs** — added `CONTRIBUTING.md` (including the built-in
-  function checklist, golden-oracle and corpus workflows) and
-  `ARCHITECTURE.md`; added package comments for `cell`, `formula`, and
-  `storage`, and Godoc for exported `String` methods.
+  function checklist, golden-oracle and corpus workflows) and consolidated the
+  documentation set under `docs/` (`PROJECT_SPECIFICATIONS.md`,
+  `ARCHITECTURE_AND_STRUCTURE.md`, `IMPLEMENTATION_PLAN.md`, `TEST_PLAN.md`,
+  `PROJECT_DOCUMENTATION.md`); removed legacy root/docs design files and now
+  track `docs/`; added package comments for `cell`, `formula`, and `storage`,
+  and Godoc for exported `String` methods.
 
 ### Fixed
 

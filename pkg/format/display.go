@@ -11,8 +11,8 @@ import (
 // FormatColor identifies a color token in a format section. Named colors use
 // Name (lower-case, for example "red"); indexed [ColorN] tokens use Index.
 type FormatColor struct {
-	Name  string
-	Index int
+	Name  string `json:"name,omitempty"`
+	Index int    `json:"index,omitempty"`
 }
 
 // IsZero reports whether no color token was present.
@@ -45,20 +45,20 @@ const (
 
 // SectionMeta is structured presentation metadata for one format section.
 type SectionMeta struct {
-	Index      int
-	Kind       SectionKind
-	Condition  string      // raw condition expression such as ">=1000"; "" if unconditional
-	Color      FormatColor // color token from [Red], [ColorN], ...
-	FillChar   rune        // '*' fill character; 0 when absent
-	FillBefore bool        // true when '*' occurs before the number body (prefix fill)
-	Padding    int         // count of '_x' skip-width placeholders
+	Index      int         `json:"index"`
+	Kind       SectionKind `json:"kind"`
+	Condition  string      `json:"condition,omitempty"`  // raw condition expression such as ">=1000"; "" if unconditional
+	Color      FormatColor `json:"color"`                // color token from [Red], [ColorN], ...
+	FillChar   rune        `json:"fillChar,omitempty"`   // '*' fill character; 0 when absent
+	FillBefore bool        `json:"fillBefore,omitempty"` // true when '*' occurs before the number body (prefix fill)
+	Padding    int         `json:"padding,omitempty"`    // count of '_x' skip-width placeholders
 }
 
 // FormatMeta is the parsed metadata for a complete format pattern.
 type FormatMeta struct {
-	Pattern  string
-	General  bool
-	Sections []SectionMeta
+	Pattern  string        `json:"pattern"`
+	General  bool          `json:"general,omitempty"`
+	Sections []SectionMeta `json:"sections"`
 }
 
 // DisplayOptions controls display rendering of numeric/date values.
@@ -73,9 +73,9 @@ type DisplayOptions struct {
 // DisplayResult is rendered display text paired with the selected section
 // metadata and the parsed format pattern metadata.
 type DisplayResult struct {
-	Text   string
-	Meta   SectionMeta
-	Format FormatMeta
+	Text   string      `json:"text"`
+	Meta   SectionMeta `json:"meta"`
+	Format FormatMeta  `json:"format"`
 }
 
 // CompiledFormat is an immutable parsed Excel format. It can be reused across

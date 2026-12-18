@@ -42,11 +42,14 @@ governance, and the roadmap.
 | Release stage | v1–v5 and UX-0–UX-5 delivered; Prod-ready gate pending |
 | Production status | Headless calculation core works end to end; not yet production-ready |
 | License | PolyForm Internal Use License 1.0.0 (not OSI open source; internal/commercial use allowed, third-party distribution forbidden) |
-| Architecture spec | [`docs/calc-go-engine-architecture.md`](docs/calc-go-engine-architecture.md) |
-| Public packages | `cell`, `engine`, `formula`, `intern`, `pkg/format`, `storage`, `xlsx` |
+| Architecture | [`docs/ARCHITECTURE_AND_STRUCTURE.md`](ARCHITECTURE_AND_STRUCTURE.md) |
+| Specifications | [`docs/PROJECT_SPECIFICATIONS.md`](PROJECT_SPECIFICATIONS.md) |
+| Implementation plan | [`docs/IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) |
+| Test plan | [`docs/TEST_PLAN.md`](TEST_PLAN.md) |
+| Public packages | `cell`, `columnar`, `engine`, `formula`, `intern`, `pkg/format`, `storage`, `xlsx` |
 | Internal packages | `internal/xdate`, `internal/xnum` |
 | Built-in functions | **245** registered functions |
-| Go test functions | **339** across **88** `_test.go` files |
+| Go test functions | **352** across **92** `_test.go` files |
 | Golden fixture cases | **648** across 14 JSON fixtures |
 | CI | GitHub Actions: `gofmt -l`, `go vet`, `go test`, `go test -race` |
 | Knowledge graph | `graphify-out/graph.json`, `graph.html`, `GRAPH_REPORT.md` |
@@ -84,12 +87,14 @@ Design constraints:
 .
 ├── AGENTS.md                 # graphify knowledge-graph usage rules
 ├── CHANGELOG.md              # Keep a Changelog history
-├── LICENSE                   # PolyForm Internal Use 1.0.0
-├── README.md                 # Project title
+├── CONTRIBUTING.md           # Build/test workflow, adding functions, oracle/corpus
+├── LICENSE                   # PolyForm Internal Use License 1.0.0
+├── README.md                 # Project overview, quickstart, doc links
 ├── VERSION                   # 1.4.1
 ├── VERSIONING.md             # Semantic-versioning and release policy
 ├── go.mod                    # Module path and Go version
 ├── cell/                     # Coordinates, values, coercion, date serials
+├── columnar/                 # Optional typed nullable column tables/analytics
 ├── engine/                   # Workbook, calculation, names, styles, sheet metadata
 ├── formula/                  # Lexer, parser, AST, compiler, VM, built-ins
 ├── intern/                   # Concurrent string interner
@@ -97,9 +102,11 @@ Design constraints:
 │   ├── xdate/                # 1900/1904 serial-date conversion
 │   └── xnum/                 # Excel 15-significant-digit numeric helpers
 ├── pkg/format/               # Number/date/text formatter
-├── storage/                  # Tiles, tile keys, generational object slab
-├── xlsx/                     # OOXML reader/writer
-├── docs/                     # Architecture, ADRs, roadmap, scope, oracle strategy
+├── storage/                  # Tiles, tile keys, segments, object slabs
+├── xlsx/                     # OOXML reader/writer + synthetic/real-world corpora
+├── tools/oracle/             # Excel golden oracle + reopen verification tooling
+├── tools/benchsignoff/       # Repeatable multi-trial benchmark sign-off CLI
+├── docs/                     # Consolidated specification/architecture/plan/test/docs
 ├── graphify-out/             # Generated knowledge graph (not source code)
 └── .github/workflows/ci.yml  # Continuous integration
 ```
@@ -120,7 +127,7 @@ gofmt -l .          # should print nothing
 
 ### Continuous integration
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push and
 pull request:
 
 1. `gofmt` check
@@ -1467,6 +1474,54 @@ Strings:
 Snapshots are copy-on-write: writers clone the tile map on mutation, and the
 published snapshot remains readable without locking.
 
+### 10.4 Serialization, viewport, and columnar APIs
+
+**JSON-friendly payloads (`engine/serialize.go`):**
+
+- `CellValueData{Kind, Number, Bool, Text, Error}` — resolved scalar cell value;
+  string handles and error codes are converted to text.
+- `CellUpdate{Sheet, Row, Col, Ref, Old, New}` —
+  `Workbook.EncodePatch(Patch)` / `Snapshot.EncodePatch(Patch)` return
+  `PatchUpdate{SchemaVersion, Epoch, DurationNs, DirtyCount, EvalCount, Cells}`
+  with deterministic cell order and no interned/slab handles.
+- `DisplayCell{Sheet, Row, Col, Ref, Value, Display, Meta}` —
+  `Workbook.ViewportCells(sheet, r1, c1, r2, c2, opts)` and
+  `Snapshot.ViewportCells(...)` return sparse row-major non-empty-or-styled
+  cells in the inclusive range, with rendered display text and
+  `format.SectionMeta`. Empty unstyled coordinates are omitted; invalid sheet/
+  range arguments return errors. `format.FormatColor`, `SectionMeta`,
+  `FormatMeta`, and `DisplayResult` carry JSON tags for the same transport.
+
+**Columnar analytics (`columnar` package):**
+
+- `Kind`: `KindNumber` (float64), `KindBool`, `KindString`.
+- Builders: `NewNumberBuilder`, `NewBoolBuilder`, `NewStringBuilder` with
+  `AppendNumber`/`AppendBool`/`AppendString`, `AppendNull`, `Len`, `Build`.
+- `Column`: immutable named column; `Name`, `Kind`, `Len`, `NullCount`,
+  `IsNull(row)` (out-of-range is null), `Number`/`Bool`/`String(row) (value, ok)`,
+  `Sum`/`Min`/`Max`/`Mean` (numeric, `ok=false` when empty/non-numeric),
+  `Count` (non-null count).
+- `Table`: `NewTable(name, columns...)` (validated equal lengths/non-empty
+  unique names), `Name`, `WithName`, `Len`, `NumColumns`, `Columns`, `Names`,
+  `Column(name)`; `Select(names...)`, `Filter(pred)`, `Take(indices)`
+  (duplicate indices allowed, out-of-range errors), `SortBy(name, desc)`
+  (stable, nulls last), `GroupBy(keys, aggs)`.
+- `Aggregate{Func, Column, Name}` and `AggregateFunc`:
+  `AggCount` (non-null count, or row count when `Column==""`), `AggSum`,
+  `AggMin`, `AggMax`, `AggMean`. Group results preserve first-seen row order
+  and key column types/nulls; numeric aggregates skip nulls and yield null for
+  all-null groups.
+- Engine bridges (`engine/columnar.go`):
+  `Snapshot.ColumnarTable(sheet, r1, c1, r2, c2, headers)` infers per-column
+  type (numbers only → number, bools only → bool, mixed/error/empty-only →
+  string; empty cells become nulls; numbers/bools/errors render as strings in
+  string columns) and names the table after the sheet; nil headers use
+  `A..` column letters.
+  `Snapshot.ColumnarTableFromTable(name)` converts a named Excel table's data
+  rows (excluding header/totals rows) using its column names and table name.
+  Columnar tables are in-memory analytics views and are not persisted by
+  `.xlsx`/`.calcbin`.
+
 ---
 
 ## 11. XLSX I/O (`xlsx`)
@@ -1775,9 +1830,9 @@ casing use the active `InputLocale`.
 
 ### 14.1 Test suite
 
-- **339** Go test functions across **88** `_test.go` files.
-- Packages covered: `cell`, `engine`, `formula`, `intern`, `pkg/format`,
-  `storage`, `xlsx`.
+- **352** Go test functions across **92** `_test.go` files.
+- Packages covered: `cell`, `columnar`, `engine`, `formula`, `intern`,
+  `pkg/format`, `storage`, `xlsx`, plus `tools/benchsignoff`.
 - Commands: `go test ./...`, `go test -race ./...`.
 - Benchmarks (12): `BenchmarkVLookupTable_50k` (`formula`);
   `BenchmarkDynamicArraySpill_10k`, `BenchmarkLinearChain_100k`,
@@ -1861,6 +1916,18 @@ a new function family needs a fixture file, not runner changes.
   with `tools/oracle` through WinApps/FreeRDP and PowerShell COM (`Excel 16.0`,
   build `20625`); LibreOffice remains an optional differential-smoke check.
 
+### 14.4 Corpora and Excel reopen
+
+- `xlsx/testdata/corpus/`: 12 synthetic workbooks.
+- `xlsx/testdata/corpus_real/`: 21 Apache POI real-world workbooks with
+  `SOURCES.json`.
+- `TestCorpusRoundTrip` / `TestRealWorldCorpusRoundTrip` run two-pass
+  round-trip idempotence; `TestCorpusLibreOfficeReopen` is opt-in via
+  `CALC_XLSX_CORPUS_REOPEN=1`.
+- `tools/oracle/reopen.sh` exports all 33 corpus workbooks and opens each in
+  desktop Excel via `reopen.ps1`; all 33 reopen cleanly on Excel 16.0 build
+  20625.
+
 ---
 
 ## 15. Documentation, decisions, and licensing
@@ -1869,19 +1936,17 @@ a new function family needs a fixture file, not runner changes.
 
 | File | Contents |
 |---|---|
-| `DOCUMENTATION.md` | This complete project reference |
-| `README.md` | Project title |
+| `docs/PROJECT_DOCUMENTATION.md` | This complete project reference |
+| `docs/PROJECT_SPECIFICATIONS.md` | Functional/non-functional requirements, UI/UX, data design, API specification |
+| `docs/ARCHITECTURE_AND_STRUCTURE.md` | System architecture, repository/module structure, ADRs |
+| `docs/IMPLEMENTATION_PLAN.md` | v1–v5/UX track roadmap, gates, status, remaining work |
+| `docs/TEST_PLAN.md` | Test strategy, oracle, golden/corpus cases, fuzzing, benchmarks, full inventory |
+| `README.md` | Project overview, quickstart, package list |
+| `CONTRIBUTING.md` | Build/test workflow, adding a function, oracle/corpus conventions |
 | `AGENTS.md` | graphify knowledge-graph usage rules |
 | `CHANGELOG.md` | Keep-a-Changelog history |
 | `VERSIONING.md` | SemVer policy and release checklist |
 | `VERSION` | Current version (`1.4.1`) |
-| `docs/calc-go-engine-architecture.md` | Authoritative architecture/specification |
-| `docs/implementation-plan.md` | Plan index and guiding principle |
-| `docs/VERSIONS.md` | v1–v5 roadmap and gates |
-| `docs/V1-SCOPE.md` | Concrete v1 function/format/I/O boundary |
-| `docs/PRODUCT-SCOPE.md` | Engine vs. app two-track model |
-| `docs/DECISIONS.md` | Seven architecture decision records |
-| `docs/TEST-ORACLE.md` | Golden-fixture and oracle strategy |
 
 ### 15.2 Architecture decisions (ADRs)
 
@@ -1967,7 +2032,7 @@ formulas, structural edits, copy/paste, undo/redo, goal seek, `.calcbin`,
 advanced formats.
 
 **UX track (post-v5).** Excel user-experience slices tracked in
-[`docs/implementation-plan.md`](docs/implementation-plan.md#post-v5-excel-ux-improvement-track):
+[`docs/IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md#5-post-v5-excel-ux-track-implemented):
 UX-0 fidelity foundations (opaque formula preservation, rich-text strings,
 table XML preservation), UX-1 incremental dirty-set recalculation + calculation
 modes + `PrecisionAsDisplayed`, UX-2 editing/clipboard UX, UX-3 formula parity
@@ -2231,18 +2296,22 @@ Current documented gaps:
 - 3D ranges across sheets are rejected.
 - Styles are preserved for imported workbooks, but authoring new styles is not
   supported; hidden rows/columns are modeled, while outline levels are not.
-- Row heights round-trip only for rows that contain cells.
+- Row heights round-trip for rows that contain cells or explicit row-height
+  metadata (including rows with no cells).
 - `PasteSpecial` transpose rejects cells containing formulas (values/formats
   transpose freely). Protection flags are boolean enforcement only; Excel
   password hashes and per-permission protection options are not modeled, and
   protection metadata APIs remain editable while content/format/structure edits
   are blocked.
-- `.xlsx` read/write translates shared formulas into ordinary formulas (shared
-  groups are expanded on read and written as ordinary formulas). Unknown parts,
+- `.xlsx` read expands shared formulas into ordinary formulas; write emits
+  size-gated `t="shared"` master/slave groups when translated runs are
+  equivalent and shrink the file, otherwise ordinary formulas. Unknown parts,
   content types, relationships, and raw unknown worksheet/workbook elements are
   preserved via `PackageExtras`; `calcChain.xml` is omitted so Excel regenerates
   it. Table XML is preserved and range-patched while columns match; column model
-  edits fall back to generated XML.
+  edits fall back to generated XML. Chart sheets are preserved via their
+  relationship IDs/parts; dynamic arrays use `cm`/XLDAPR metadata and the
+  `/sheetMetadata` relationship.
 - Shared formulas whose text cannot be translated fall back to cached values.
 - Opaque (unsupported) formulas keep their cached values and are not
   recalculated; their text is rewritten by structural edits only when the lexer
@@ -2298,10 +2367,19 @@ Current documented gaps:
   only when serialized size shrinks).
 - Formula lexing is canonical en-US; only numeric-text input and date-name
   rendering are locale-aware.
+- Columnar tables (`columnar`) are optional in-memory analytics views with
+  float64/bool/string columns and simple null semantics; they are not
+  referenced by formulas, not persisted by `.xlsx`/`.calcbin`, and mixed-type
+  spreadsheet columns are converted to strings during range export.
 
 ---
 
 ## 18. Appendix A — Complete test inventory
+
+> The authoritative, current inventory (including fuzz/benchmark targets and
+> recent corpus tests) is maintained in
+> [`TEST_PLAN.md §9`](TEST_PLAN.md#9-test-inventory-current). This appendix
+> preserves the per-package test grouping for quick reference.
 
 ### cell
 
@@ -2520,7 +2598,8 @@ Current documented gaps:
 ### xlsx
 
 - `xlsx/xlsx_test.go`: `TestIterativeSettingsRoundTrip`, `TestRoundTrip`,
-  `TestRoundTripDynamicArraySpill`, `TestMarshalContainsRequiredParts`,
+  `TestRoundTripDynamicArraySpill`, `TestRoundTripBlockedSpillAndCalcError`,
+  `TestMarshalContainsRequiredParts`,
   `TestDefinedNamesRoundTrip`, `TestStylesAndNumberFormatsRoundTrip`,
   `TestSheetLayoutRoundTrip`, `TestSaveOpen`, `TestDate1904RoundTrip`,
   `TestReadSharedStringsAndFallback`, `TestSharedFormulas`,
@@ -2537,7 +2616,7 @@ Current documented gaps:
   `TestUX5OOXMLTextRoundTripEdge`, `TestUX5StreamingMalformedXML`
 - `xlsx/fuzz_test.go`: `FuzzStreamWorksheet`, `FuzzOOXMLTextRoundTrip`,
   `FuzzReadArchive`
-- `xlsx/corpus_test.go`: `TestCorpusRoundTrip`, `TestCorpusLibreOfficeReopen`
+- `xlsx/corpus_test.go`: `TestCorpusRoundTrip`, `TestRealWorldCorpusRoundTrip`, `TestCorpusLibreOfficeReopen`
 
 ---
 
@@ -2545,7 +2624,7 @@ Current documented gaps:
 
 ### Root
 
-`AGENTS.md`, `CHANGELOG.md`, `DOCUMENTATION.md`, `LICENSE`, `README.md`,
+`AGENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`,
 `VERSION`, `VERSIONING.md`, `go.mod`, `.gitignore`,
 `.github/workflows/ci.yml`.
 
@@ -2554,15 +2633,20 @@ Current documented gaps:
 `bench_test.go`, `coerce.go`, `coerce_test.go`, `coord.go`, `coord_test.go`,
 `date.go`, `date_test.go`, `value.go`, `value_test.go`.
 
+### `columnar/`
+
+`column.go`, `table.go`, `aggregate.go`, `columnar_test.go`.
+
 ### `engine/`
 
 `engine.go`, `calc.go`, `dirty.go`, `diagnostics.go`, `display.go`,
-`datatable.go`, `scenario.go`, `mtc.go`, `scan.go`, `spills.go`, `segment.go`,
-`rangeview.go`,
+`serialize.go`, `columnar.go`, `datatable.go`, `scenario.go`, `mtc.go`,
+`scan.go`, `spills.go`, `segment.go`, `rangeview.go`,
 `interner.go`, `names.go`, `sheetmeta.go`, `styles.go`, `tables.go`,
 `structure.go`, `edit.go`, `paste.go`, `fill.go`, `sort.go`, `findreplace.go`,
 `undo.go`, `whatif.go`, `stats.go`, `calcbin.go`, `extras.go`, `arrays_test.go`,
-`dynamic_test.go`, `engine_test.go`, `interner_test.go`, `locale_test.go`,
+`columnar_test.go`, `serialize_test.go`, `dynamic_test.go`, `engine_test.go`,
+`interner_test.go`, `locale_test.go`,
 `meta_test.go`, `names_test.go`, `random_test.go`, `sheetmeta_test.go`,
 `spills_test.go`, `styles_test.go`, `tables_test.go`, `v4_bench_test.go`,
 `v4_test.go`, `v4_full_test.go`, `v5_structure_test.go`, `v5_stats_test.go`, `v5_ux0_test.go`,
@@ -2638,12 +2722,22 @@ Fixtures:
 `read.go`, `write.go`, `stream.go`, `shared.go`, `xlsx.go`, `ooxml.go`,
 `xlsx_test.go`, `v5_test.go`, `v5_ux0_test.go`, `v5_ux1_test.go`,
 `v5_ux2_test.go`, `v5_ux5_test.go`, `fuzz_test.go`, `corpus_test.go`,
-`testdata/corpus/*.xlsx` (12 LibreOffice 24.2 generated fixtures).
+`testdata/corpus/*.xlsx` (12 synthetic fixtures),
+`testdata/corpus_real/*.xlsx` + `SOURCES.json` (21 Apache POI real-world
+fixtures).
+
+### `tools/oracle/`
+
+`main.go`, `oracle.ps1`, `run.sh`, `reopen.ps1`, `reopen.sh`.
+
+### `tools/benchsignoff/`
+
+`main.go`, `main_test.go`.
 
 ### `docs/`
 
-`calc-go-engine-architecture.md`, `DECISIONS.md`, `implementation-plan.md`,
-`PRODUCT-SCOPE.md`, `TEST-ORACLE.md`, `V1-SCOPE.md`, `VERSIONS.md`.
+`PROJECT_SPECIFICATIONS.md`, `ARCHITECTURE_AND_STRUCTURE.md`,
+`IMPLEMENTATION_PLAN.md`, `TEST_PLAN.md`, `PROJECT_DOCUMENTATION.md`.
 
 ### `graphify-out/` (generated)
 
