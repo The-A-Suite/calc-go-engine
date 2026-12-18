@@ -1,6 +1,6 @@
 # calc-go-engine
 
-**Status: under active development. Version `1.4.0`, API unstable, not production-ready.**
+**Status: under active development. Version `1.4.1`, API unstable, not production-ready.**
 
 A headless, embeddable, Excel-compatible calculation engine written in Go:
 formula parsing and evaluation, a workbook model with dependency-driven

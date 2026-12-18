@@ -38,7 +38,7 @@ governance, and the roadmap.
 | Language | Go |
 | Go version pinned in `go.mod` | `1.27.5` |
 | Third-party dependencies | None (standard library only) |
-| Current version | `1.4.0` (`VERSION`) |
+| Current version | `1.4.1` (`VERSION`) |
 | Release stage | v1–v5 and UX-0–UX-5 delivered; Prod-ready gate pending |
 | Production status | Headless calculation core works end to end; not yet production-ready |
 | License | PolyForm Internal Use License 1.0.0 (not OSI open source; internal/commercial use allowed, third-party distribution forbidden) |
@@ -86,7 +86,7 @@ Design constraints:
 ├── CHANGELOG.md              # Keep a Changelog history
 ├── LICENSE                   # PolyForm Internal Use 1.0.0
 ├── README.md                 # Project title
-├── VERSION                   # 1.4.0
+├── VERSION                   # 1.4.1
 ├── VERSIONING.md             # Semantic-versioning and release policy
 ├── go.mod                    # Module path and Go version
 ├── cell/                     # Coordinates, values, coercion, date serials
@@ -1874,7 +1874,7 @@ a new function family needs a fixture file, not runner changes.
 | `AGENTS.md` | graphify knowledge-graph usage rules |
 | `CHANGELOG.md` | Keep-a-Changelog history |
 | `VERSIONING.md` | SemVer policy and release checklist |
-| `VERSION` | Current version (`1.4.0`) |
+| `VERSION` | Current version (`1.4.1`) |
 | `docs/calc-go-engine-architecture.md` | Authoritative architecture/specification |
 | `docs/implementation-plan.md` | Plan index and guiding principle |
 | `docs/VERSIONS.md` | v1–v5 roadmap and gates |
@@ -1979,6 +1979,10 @@ corpus round-trips, benchmark targets.
 
 ### 16.4 Current status
 
+- Released `1.4.1` (2026-12-18): Excel desktop-VM golden oracle
+  (`tools/oracle`), all 648 golden cases regenerated as Excel 16.0 build 20625
+  ground truth, and oracle-surfaced parity fixes (`POWER(0,0)` → `#NUM!`;
+  `INDEX` zero row/column references and sub-arrays).
 - Released `1.4.0` (2026-12-18): expanded date/time/lookup/reference functions, math/
   information/text gaps, financial functions, defined names, cross-sheet
   references, the 1904 date system, golden fixtures/CI, style/sheet-layout
@@ -2092,7 +2096,7 @@ corpus round-trips, benchmark targets.
   `YEARFRAC`/`LEFT`/`RIGHT`/`INDEX` parity fixes. The registered function
   count is 245; the test suite has 339 Go test functions across 88 `_test.go`
   files, 5 fuzz targets, and 12 benchmarks.
-- The current release is `1.4.0`; the Prod-ready hardening gate (`1.5.0`) is
+- The current release is `1.4.1`; the Prod-ready hardening gate (`1.5.0`) is
   pending, and incompatible public API changes move to `2.0.0`.
 
 ---
