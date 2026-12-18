@@ -119,6 +119,85 @@ func TestRoundTripDynamicArraySpill(t *testing.T) {
 	}
 }
 
+func TestRoundTripBlockedSpillAndCalcError(t *testing.T) {
+	wb := engine.New()
+	// A blocked dynamic-array spill and a dynamic-array #CALC! both need
+	// single-cell array refs, cm metadata, and a #VALUE! cached value.
+	if err := wb.SetValue(coord(0, 1, 3), cell.NewNumber(99)); err != nil {
+		t.Fatal(err)
+	}
+	if err := wb.SetValue(coord(0, 0, 0), cell.NewNumber(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := wb.SetValue(coord(0, 1, 0), cell.NewNumber(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := wb.SetFormula(coord(0, 0, 3), "=SEQUENCE(3)"); err != nil {
+		t.Fatalf("SetFormula blocked: %v", err)
+	}
+	if err := wb.SetFormula(coord(0, 0, 6), "=FILTER(A1:A2,A1:A2>100)"); err != nil {
+		t.Fatalf("SetFormula calc: %v", err)
+	}
+	mustCalc(t, wb)
+	if v := wb.Get(coord(0, 0, 3)); v.Type != cell.TypeError || v.Err != cell.ErrSpill {
+		t.Fatalf("D1 = %+v, want #SPILL!", v)
+	}
+	if v := wb.Get(coord(0, 0, 6)); v.Type != cell.TypeError || v.Err != cell.ErrCalc {
+		t.Fatalf("G1 = %+v, want #CALC!", v)
+	}
+
+	data, err := Marshal(wb)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	parts := map[string]string{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		parts[f.Name] = string(b)
+	}
+	sheet := parts["xl/worksheets/sheet1.xml"]
+	for _, want := range []string{`r="D1"`, `cm="1"`, `t="array"`, `ref="D1"`, `r="G1"`, `cm="2"`, `ref="G1"`, `<v>#VALUE!</v>`} {
+		if !strings.Contains(sheet, want) {
+			t.Errorf("sheet1 missing %q:\n%s", want, sheet)
+		}
+	}
+	for _, bad := range []string{"#SPILL!", "#CALC!"} {
+		if strings.Contains(sheet, bad) {
+			t.Errorf("sheet1 should not cache %s:\n%s", bad, sheet)
+		}
+	}
+	if !strings.Contains(parts["xl/metadata.xml"], `<cellMetadata count="2">`) {
+		t.Errorf("metadata.xml missing two cell metadata records:\n%s", parts["xl/metadata.xml"])
+	}
+	if !strings.Contains(parts["xl/_rels/workbook.xml.rels"], "/sheetMetadata") {
+		t.Errorf("workbook rels missing sheetMetadata relationship:\n%s", parts["xl/_rels/workbook.xml.rels"])
+	}
+
+	wb2, err := Read(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	mustCalc(t, wb2)
+	if v := wb2.Get(coord(0, 0, 3)); v.Type != cell.TypeError || v.Err != cell.ErrSpill {
+		t.Errorf("reloaded D1 = %+v, want #SPILL!", v)
+	}
+	if v := wb2.Get(coord(0, 0, 6)); v.Type != cell.TypeError || v.Err != cell.ErrCalc {
+		t.Errorf("reloaded G1 = %+v, want #CALC!", v)
+	}
+	if _, ok := wb2.PublishSnapshot().SpillBlockers[coord(0, 0, 3)]; !ok {
+		t.Errorf("reloaded D1 is not tracked as a blocked spill")
+	}
+}
+
 func TestRoundTrip(t *testing.T) {
 	wb := engine.New()
 	setVal := func(c cell.Coord, v cell.CellValue) {

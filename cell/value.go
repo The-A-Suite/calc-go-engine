@@ -1,3 +1,5 @@
+// Package cell defines Excel cell coordinates, typed cell values, error codes,
+// coercions, comparisons, and date-system serial conversions.
 package cell
 
 import (
@@ -21,6 +23,7 @@ const (
 	TypeOmitted // Only inside LAMBDA call frames; forbidden in stored cells
 )
 
+// String returns a diagnostic name for the value type.
 func (t ValueType) String() string {
 	switch t {
 	case TypeEmpty:
@@ -103,6 +106,7 @@ func (e ErrorCode) Literal() string {
 	return ""
 }
 
+// String returns the Excel error literal, or "<none>" for ErrNone.
 func (e ErrorCode) String() string {
 	if e == ErrNone {
 		return "<none>"

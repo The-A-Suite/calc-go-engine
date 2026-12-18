@@ -1,3 +1,6 @@
+// Package formula implements Excel formula lexing, parsing, bytecode
+// compilation, evaluation, reference rewriting, and the built-in function
+// library.
 package formula
 
 import (

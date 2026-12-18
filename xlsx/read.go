@@ -362,7 +362,7 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 
 	var shared []string
 	var sharedRich []string
-	if _, ok := files["xl/sharedStrings.xml"]; ok {
+	if findPart(files, "xl/sharedStrings.xml") != nil {
 		sstData, err := readPart(files, "xl/sharedStrings.xml")
 		if err != nil {
 			return nil, err
@@ -381,7 +381,7 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 		}
 	}
 	var dynamicMeta map[int]bool
-	if _, ok := files["xl/metadata.xml"]; ok {
+	if findPart(files, "xl/metadata.xml") != nil {
 		if data, err := readPart(files, "xl/metadata.xml"); err == nil {
 			dynamicMeta = parseDynamicArrayMetadata(data)
 		}
@@ -410,22 +410,33 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 	if v := strings.TrimSpace(wbDoc.CalcPr.PrecisionAsDisplayed); v == "1" || strings.EqualFold(v, "true") {
 		wb.SetPrecisionAsDisplayed(true)
 	}
-	if _, ok := files["xl/styles.xml"]; ok {
+	if findPart(files, "xl/styles.xml") != nil {
 		xmlStyles, err := readPart(files, "xl/styles.xml")
 		if err != nil {
 			return nil, err
 		}
 		wb.SetStyles(xmlStyles, styleFormats(xmlStyles))
 	}
+	relType := make(map[string]string, len(rels.Relationships))
+	for _, rel := range rels.Relationships {
+		relType[rel.ID] = rel.Type
+	}
 	sheetPaths := make([]string, 0, len(wbDoc.Sheets.Sheet))
 	visibilities := make([]engine.SheetVisibility, 0, len(wbDoc.Sheets.Sheet))
-	for _, s := range wbDoc.Sheets.Sheet {
+	var chartSheetRelIDs map[uint16]string
+	for i, s := range wbDoc.Sheets.Sheet {
 		if _, err := wb.AddSheet(s.Name); err != nil {
 			return nil, err
 		}
 		target, ok := relTarget[s.RID]
 		if !ok {
 			return nil, fmt.Errorf("xlsx: sheet %q has no relationship", s.Name)
+		}
+		if strings.HasSuffix(relType[s.RID], "/chartsheet") {
+			if chartSheetRelIDs == nil {
+				chartSheetRelIDs = make(map[uint16]string)
+			}
+			chartSheetRelIDs[uint16(i)] = s.RID
 		}
 		sheetPaths = append(sheetPaths, target)
 		switch strings.ToLower(strings.TrimSpace(s.State)) {
@@ -447,10 +458,21 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 	}
 
 	var sheetElements map[uint16][]string
+	var sheetRootAttrs map[uint16][]string
 	for i, sheetPath := range sheetPaths {
+		if _, isChart := chartSheetRelIDs[uint16(i)]; isChart {
+			// Chart sheets are preserved verbatim as auxiliary parts.
+			continue
+		}
 		data, err := readPart(files, sheetPath)
 		if err != nil {
 			return nil, fmt.Errorf("xlsx: sheet %q: %w", wbDoc.Sheets.Sheet[i].Name, err)
+		}
+		if attrs := extractRootAttrs(data); len(attrs) > 0 {
+			if sheetRootAttrs == nil {
+				sheetRootAttrs = make(map[uint16][]string)
+			}
+			sheetRootAttrs[uint16(i)] = attrs
 		}
 		tableParts, err := loadSheet(wb, uint16(i), data, shared, sharedRich, dynamicMeta)
 		if err != nil {
@@ -473,7 +495,11 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 		}
 	}
 
-	wb.SetPackageExtras(collectPackageExtras(zr, files, wbData, sheetPaths, sheetElements))
+	extras := collectPackageExtras(zr, files, wbData, sheetPaths, sheetElements)
+	extras.SheetRootAttrs = sheetRootAttrs
+	extras.ChartSheetRelIDs = chartSheetRelIDs
+	extras.WorkbookRootAttrs = extractRootAttrs(wbData)
+	wb.SetPackageExtras(extras)
 
 	// Defined names are loaded after the sheets and tables exist so qualified
 	// references resolve. Bodies the engine cannot compile (LAMBDA, …) are
@@ -517,7 +543,7 @@ var handledSheetChildNames = map[string]bool{
 }
 
 var handledWorkbookChildNames = map[string]bool{
-	"sheets": true, "definedNames": true, "calcPr": true, "workbookPr": true,
+	"sheets": true, "definedNames": true, "calcPr": true,
 	"workbookProtection": true,
 }
 
@@ -525,7 +551,7 @@ var handledWorkbookChildNames = map[string]bool{
 // relationships, and raw XML child elements for verbatim round-tripping.
 func collectPackageExtras(zr *zip.Reader, files map[string]*zip.File, wbData []byte, sheetPaths []string, sheetElements map[uint16][]string) engine.PackageExtras {
 	var extras engine.PackageExtras
-	if raw, ok := files["[Content_Types].xml"]; ok {
+	if raw := findPart(files, "[Content_Types].xml"); raw != nil {
 		if data, err := readPart(files, raw.Name); err == nil {
 			var ct xmlContentTypes
 			if xml.Unmarshal(data, &ct) == nil {
@@ -552,8 +578,8 @@ func collectPackageExtras(zr *zip.Reader, files map[string]*zip.File, wbData []b
 		}
 	}
 	readRels := func(name string) ([]xmlRelEntry, bool) {
-		f, ok := files[name]
-		if !ok {
+		f := findPart(files, name)
+		if f == nil {
 			return nil, false
 		}
 		data, err := readPart(files, f.Name)
@@ -582,7 +608,7 @@ func collectPackageExtras(zr *zip.Reader, files map[string]*zip.File, wbData []b
 		for _, r := range rels {
 			if strings.HasSuffix(r.Type, "/worksheet") || strings.HasSuffix(r.Type, "/styles") ||
 				strings.HasSuffix(r.Type, "/sharedStrings") || strings.HasSuffix(r.Type, "/metadata") ||
-				strings.HasSuffix(r.Type, "/calcChain") {
+				strings.HasSuffix(r.Type, "/sheetMetadata") || strings.HasSuffix(r.Type, "/calcChain") {
 				continue
 			}
 			extras.WorkbookRels = append(extras.WorkbookRels, engine.PackageRel{ID: r.ID, Type: r.Type, Target: r.Target, TargetMode: r.TargetMode})
@@ -623,7 +649,7 @@ func collectPackageExtras(zr *zip.Reader, files map[string]*zip.File, wbData []b
 			continue
 		}
 		name := f.Name
-		if isCorePart(name, sheetPaths) {
+		if isCorePart(name, sheetPaths) && !strings.HasPrefix(name, "xl/chartsheets/") {
 			continue
 		}
 		if strings.HasPrefix(name, "xl/tables/") && strings.HasSuffix(name, ".xml") {

@@ -147,11 +147,15 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   preservation of unsupported formulas with their cached values, per-cell
   rich-text run preservation, and source table XML preservation with range
   patching.
-- **Verification** — 339 Go test functions across 88 `_test.go` files,
+- **Verification** — 341 Go test functions across 88 `_test.go` files,
   `-race` coverage, 648 checked-in Excel-authored golden fixture cases across
   14 JSON fixtures generated from desktop Microsoft Excel 16.0 via
   `tools/oracle` (`TestGoldenCorpusSize` enforces the 500+ gate), a 12-file
-  LibreOffice-generated `.xlsx` corpus with round-trip/reopen verification,
+  LibreOffice-generated `.xlsx` corpus plus a 21-file Apache POI real-world
+  corpus (`SOURCES.json`, charts/chart sheets, pivots, tables, comments,
+  validations, shared formulas, Unicode sheet names, dynamic arrays) with
+  two-pass round-trip idempotence; all 33 exported corpus workbooks reopen
+  cleanly in desktop Excel (`tools/oracle/reopen.sh`, Excel 16.0 build 20625),
   5 fuzz targets (including engine `FuzzFormulaEngine`, 31.1M-execution
   1-hour campaign clean), 12 benchmarks (`BenchmarkVLookupTable_50k`,
   `BenchmarkDynamicArraySpill_10k`, the §12.2 v4 targets now met:
@@ -171,14 +175,15 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   the strict §12.2 benchmarks are implemented (`BenchmarkLinearChain_100k`
   ~19–21 ms, `BenchmarkFanOut_100k` ~11–12 ms, `BenchmarkColumnarSum_1M`
   ~1.2 ms).
-- Remaining Prod-ready release-gate work: an external real-world/multi-version
-  Excel `.xlsx` corpus (10+ files) and final Production Readiness Blockers
-  sign-off on reference hardware. The 500+ Excel-authored golden corpus is now
-  generated from desktop Excel via `tools/oracle`. UX-5 delivered
-  streaming worksheet decoding, shared-formula compression on write, engine
-  fuzzing (1.52M exec clean), a 12-file LibreOffice corpus with round-trip and
-  opt-in reopen verification, all seven missing blocker benchmarks (local
-  targets met), and the fuzz/corpus-found fixes (see
+- Remaining Prod-ready release-gate work: final Production Readiness Blockers
+  sign-off on the reference hardware (8-core, 16 GB). The 500+ Excel-authored
+  golden corpus is generated from desktop Excel via `tools/oracle`; the
+  21-file Apache POI real-world `.xlsx` corpus lives under
+  `xlsx/testdata/corpus_real/`, and `tools/oracle/reopen.sh` verifies all 33
+  exported corpus workbooks open in desktop Excel without repair. UX-5
+  delivered streaming worksheet decoding, shared-formula compression on write,
+  engine fuzzing, the 12-file LibreOffice corpus, all seven missing blocker
+  benchmarks (local targets met), and the fuzz/corpus-found fixes (see
   [`docs/implementation-plan.md`](docs/implementation-plan.md#post-v5-excel-ux-improvement-track)).
 - Incremental recalculation excludes workbooks containing volatile/dynamic
   formulas or array/spill/data-table footprints (they use full waves).
@@ -262,6 +267,9 @@ if err == nil {
 
 - [DOCUMENTATION.md](DOCUMENTATION.md) — complete project reference: all
   packages, APIs, functions, opcodes, tests, and limitations.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — concise architecture summary.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — build/test workflow, adding a built-in
+  function, golden oracle, and corpus conventions.
 - [Architecture specification](docs/calc-go-engine-architecture.md)
 - [Version roadmap](docs/VERSIONS.md)
 - [v1 scope boundary](docs/V1-SCOPE.md)

@@ -6,6 +6,40 @@ All notable changes to this project are documented here. The format follows
 lives in [`VERSION`](./VERSION); see [`VERSIONING.md`](./VERSIONING.md) for the
 release policy.
 
+## [Unreleased]
+
+### Added
+
+- **Real-world `.xlsx` corpus** — added 21 Apache POI workbooks (Apache-2.0,
+  listed in `xlsx/testdata/corpus_real/SOURCES.json`) covering charts/chart
+  sheets, pivot tables, tables, comments, validations, shared formulas,
+  Unicode sheet names, and dynamic arrays, plus `TestRealWorldCorpusRoundTrip`
+  (two-pass round-trip idempotence; requires 10+ files).
+- **Desktop Excel reopen verification** — added `tools/oracle/reopen.ps1`,
+  `tools/oracle/reopen.sh`, and `tools/oracle export`/`reopen-check` commands to
+  round-trip the 12 synthetic + 21 real-world corpus workbooks and open each in
+  desktop Excel via the WinApps/FreeRDP RemoteApp; all 33 reopen cleanly on
+  Excel 16.0 build 20625.
+- **Supporting docs** — added `CONTRIBUTING.md` (including the built-in
+  function checklist, golden-oracle and corpus workflows) and
+  `ARCHITECTURE.md`; added package comments for `cell`, `formula`, and
+  `storage`, and Godoc for exported `String` methods.
+
+### Fixed
+
+- **OOXML round-trip/openability fixes** — emit row elements for row heights
+  even when a row has no cells; preserve worksheet/workbook root namespace
+  attributes (`xmlns:*`, `mc:Ignorable`); order workbook and worksheet children
+  into OOXML schema order while preserving raw elements (`workbookPr`
+  attributes kept with `date1904` synchronized); handle chart sheets via
+  preserved relationship IDs/parts; resolve all relative workbook relationship
+  targets under `xl/` and match ZIP part names case-insensitively.
+- **Dynamic-array serialization** — blocked spills and dynamic `#CALC!` results
+  are now written as dynamic-array formulas (`cm`/XLDAPR metadata, single-cell
+  `t="array"` ref, cached `#VALUE!` matching Excel's own encoding) with the
+  correct `/sheetMetadata` relationship type instead of `/metadata`; added
+  `TestRoundTripBlockedSpillAndCalcError`.
+
 ## [1.4.1] - 2026-12-18
 
 ### Added

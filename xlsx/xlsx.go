@@ -45,19 +45,31 @@ func esc(s string) string {
 
 // partPath normalizes a relationship target to a zip entry name.
 func partPath(target string) string {
-	t := strings.TrimPrefix(target, "/")
+	t := strings.TrimSpace(strings.TrimPrefix(target, "/"))
 	if strings.HasPrefix(t, "xl/") {
 		return t
 	}
-	if strings.HasPrefix(t, "worksheets/") || strings.HasPrefix(t, "styles.xml") || strings.HasPrefix(t, "sharedStrings.xml") {
-		return "xl/" + t
+	// Workbook relationships are relative to the xl/ directory.
+	return "xl/" + t
+}
+
+// findPart locates a ZIP part by exact name, falling back to a case-insensitive
+// match because real-world packages sometimes disagree on part-name case.
+func findPart(files map[string]*zip.File, name string) *zip.File {
+	if f, ok := files[name]; ok {
+		return f
 	}
-	return t
+	for n, f := range files {
+		if strings.EqualFold(n, name) {
+			return f
+		}
+	}
+	return nil
 }
 
 func readPart(files map[string]*zip.File, name string) ([]byte, error) {
-	f, ok := files[name]
-	if !ok {
+	f := findPart(files, name)
+	if f == nil {
 		return nil, fmt.Errorf("xlsx: missing part %q", name)
 	}
 	rc, err := f.Open()

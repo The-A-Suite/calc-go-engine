@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,10 +123,29 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 
 	// Dynamic-array spill anchors get XLDAPR metadata records and a cm index so
 	// a reload can restore dynamic spill semantics instead of a fixed CSE range.
+	// Blocked spills and dynamic-array #CALC! results are also dynamic array
+	// formulas in Excel's file format, even though they produce no spill record.
 	dynAnchors := make([]cell.Coord, 0, len(snap.Spills))
+	dynSeen := make(map[cell.Coord]bool, len(snap.Spills))
 	for c := range snap.Spills {
 		if _, ok := snap.Formulas[c]; ok {
 			dynAnchors = append(dynAnchors, c)
+			dynSeen[c] = true
+		}
+	}
+	dynErrAnchors := make(map[cell.Coord]bool)
+	for c := range snap.Formulas {
+		v := snap.CellAt(c)
+		if v.Type != cell.TypeError || (v.Err != cell.ErrSpill && v.Err != cell.ErrCalc) {
+			continue
+		}
+		dynErrAnchors[c] = true
+		if !dynSeen[c] {
+			// Legacy CSE array footprints already get t="array" and their ref.
+			if _, isCSE := snap.ArrayRefs[c]; !isCSE {
+				dynAnchors = append(dynAnchors, c)
+				dynSeen[c] = true
+			}
 		}
 	}
 	sort.Slice(dynAnchors, func(i, j int) bool { return dynAnchors[i] < dynAnchors[j] })
@@ -192,6 +212,10 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 	}
 	sheetRelIDs := make([]string, len(snap.Sheets))
 	for i := range snap.Sheets {
+		if rid, ok := extras.ChartSheetRelIDs[uint16(i)]; ok {
+			sheetRelIDs[i] = rid
+			continue
+		}
 		sheetRelIDs[i] = allocRelID(usedWB)
 	}
 	stylesRelID := allocRelID(usedWB)
@@ -207,8 +231,8 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 	parts := []struct{ name, content string }{
 		{"[Content_Types].xml", contentTypesXML(len(snap.Sheets), len(plans), hasMeta, extras)},
 		{"_rels/.rels", rootRelsXML(officeRelID, extras.RootRels)},
-		{"xl/workbook.xml", workbookXML(snap, sheetRelIDs, extras.WorkbookElements)},
-		{"xl/_rels/workbook.xml.rels", workbookRelsXML(sheetRelIDs, stylesRelID, metaRelID, extras.WorkbookRels)},
+		{"xl/workbook.xml", workbookXML(snap, sheetRelIDs, extras.WorkbookElements, extras.WorkbookRootAttrs)},
+		{"xl/_rels/workbook.xml.rels", workbookRelsXML(sheetRelIDs, stylesRelID, metaRelID, extras.WorkbookRels, extras.ChartSheetRelIDs)},
 		{"xl/styles.xml", stylesDoc},
 	}
 	if hasMeta {
@@ -225,6 +249,10 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 	}
 
 	for i := range snap.Sheets {
+		if _, isChart := extras.ChartSheetRelIDs[uint16(i)]; isChart {
+			// Preserved chartsheet part and relationship are emitted verbatim.
+			continue
+		}
 		coords := make([]cell.Coord, 0, len(perSheet[i]))
 		for c := range perSheet[i] {
 			coords = append(coords, c)
@@ -237,7 +265,7 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 		name := fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)
 		extraRels := extras.SheetRels[uint16(i)]
 		shared := planSharedFormulas(snap, uint16(i), cells, sheetLookup)
-		if err := add(name, worksheetXML(snap, uint16(i), cells, shared, sheetPlans[i], cmIndex, extras.SheetElements[uint16(i)], extraRels)); err != nil {
+		if err := add(name, worksheetXML(snap, uint16(i), cells, shared, sheetPlans[i], cmIndex, dynErrAnchors, extras.SheetElements[uint16(i)], extras.SheetRootAttrs[uint16(i)], extraRels)); err != nil {
 			return nil, err
 		}
 		generated[name] = true
@@ -293,39 +321,57 @@ func allocRelID(used map[string]bool) string {
 	}
 }
 
-func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared map[cell.Coord]sharedFormulaCell, tables []tablePlan, cmIndex map[cell.Coord]int, extraElements []string, extraRels []engine.PackageRel) string {
+// worksheetChildOrder follows the OOXML CT_Worksheet child sequence. Excel
+// rejects worksheets whose children are out of schema order, so preserved raw
+// elements and generated elements are merged by this rank.
+var worksheetChildOrder = map[string]int{
+	"sheetPr": 0, "dimension": 1, "sheetViews": 2, "sheetFormatPr": 3,
+	"cols": 4, "sheetData": 5, "sheetCalcPr": 6, "sheetProtection": 7,
+	"protectedRanges": 8, "scenarios": 9, "autoFilter": 10, "sortState": 11,
+	"dataConsolidate": 12, "customSheetViews": 13, "mergeCells": 14,
+	"phoneticPr": 15, "conditionalFormatting": 16, "dataValidations": 17,
+	"hyperlinks": 18, "printOptions": 19, "pageMargins": 20,
+	"pageSetup": 21, "headerFooter": 22, "rowBreaks": 23, "colBreaks": 24,
+	"customProperties": 25, "cellWatches": 26, "ignoredErrors": 27,
+	"smartTags": 28, "drawing": 29, "legacyDrawing": 30,
+	"legacyDrawingHF": 31, "picture": 32, "oleObjects": 33, "controls": 34,
+	"webPublishItems": 35, "tableParts": 36,
+	// Unknown sheet children stay before the trailing extLst.
+	"extLst": 99,
+}
+
+const worksheetUnknownOrder = 90
+
+func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared map[cell.Coord]sharedFormulaCell, tables []tablePlan, cmIndex map[cell.Coord]int, dynErrAnchors map[cell.Coord]bool, extraElements []string, rootAttrs []string, extraRels []engine.PackageRel) string {
 	meta := snap.SheetMeta[sheetID]
-	var pre, mid, post []string
-	for _, raw := range extraElements {
-		switch elementLocalName(raw) {
-		case "extLst":
-			post = append(post, raw)
-		case "sheetPr":
-			pre = append(pre, raw)
-		case "sheetProtection":
-			// Emitted from SheetMeta.Protected.
-		default:
-			mid = append(mid, raw)
-		}
+	type segment struct {
+		order int
+		seq   int
+		xml   string
 	}
+	var segs []segment
+	addSeg := func(order int, xml string) {
+		if xml == "" {
+			return
+		}
+		segs = append(segs, segment{order: order, seq: len(segs), xml: xml})
+	}
+
 	needR := len(tables) > 0 || len(extraRels) > 0
-	if !needR {
-		for _, raw := range extraElements {
-			if strings.Contains(raw, "r:id=") || strings.Contains(raw, "r:embed=") {
-				needR = true
-				break
-			}
+	for _, raw := range extraElements {
+		if !needR && (strings.Contains(raw, "r:id=") || strings.Contains(raw, "r:embed=")) {
+			needR = true
 		}
-	}
-	var b strings.Builder
-	b.WriteString(xmlHeader)
-	b.WriteString(`<worksheet xmlns="` + nsSpreadsheetML + `"`)
-	if needR {
-		b.WriteString(` xmlns:r="` + nsRelationships + `"`)
-	}
-	b.WriteString(`>`)
-	for _, raw := range pre {
-		b.WriteString(raw)
+		name := elementLocalName(raw)
+		if name == "sheetProtection" {
+			// Emitted from SheetMeta.Protected.
+			continue
+		}
+		order, ok := worksheetChildOrder[name]
+		if !ok {
+			order = worksheetUnknownOrder
+		}
+		addSeg(order, raw)
 	}
 
 	if meta.FreezeRows > 0 || meta.FreezeCols > 0 {
@@ -337,15 +383,17 @@ func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared
 		case meta.FreezeCols == 0:
 			active = "bottomLeft"
 		}
-		b.WriteString(`<sheetViews><sheetView workbookViewId="0"><pane`)
+		var v strings.Builder
+		v.WriteString(`<sheetViews><sheetView workbookViewId="0"><pane`)
 		if meta.FreezeCols > 0 {
-			fmt.Fprintf(&b, ` xSplit="%d"`, meta.FreezeCols)
+			fmt.Fprintf(&v, ` xSplit="%d"`, meta.FreezeCols)
 		}
 		if meta.FreezeRows > 0 {
-			fmt.Fprintf(&b, ` ySplit="%d"`, meta.FreezeRows)
+			fmt.Fprintf(&v, ` ySplit="%d"`, meta.FreezeRows)
 		}
-		fmt.Fprintf(&b, ` topLeftCell="%s" activePane="%s" state="frozen"/>`, topLeft, active)
-		b.WriteString(`</sheetView></sheetViews>`)
+		fmt.Fprintf(&v, ` topLeftCell="%s" activePane="%s" state="frozen"/>`, topLeft, active)
+		v.WriteString(`</sheetView></sheetViews>`)
+		addSeg(worksheetChildOrder["sheetViews"], v.String())
 	}
 
 	if len(meta.ColWidths) > 0 || len(meta.HiddenCols) > 0 {
@@ -361,28 +409,33 @@ func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared
 			cols = append(cols, c)
 		}
 		sort.Slice(cols, func(i, j int) bool { return cols[i] < cols[j] })
-		b.WriteString(`<cols>`)
+		var cb strings.Builder
+		cb.WriteString(`<cols>`)
 		for _, c := range cols {
 			w, hasW := meta.ColWidths[c]
 			hidden := meta.HiddenCols[c]
 			switch {
 			case hasW && hidden:
-				fmt.Fprintf(&b, `<col min="%d" max="%d" width="%s" customWidth="1" hidden="1"/>`,
+				fmt.Fprintf(&cb, `<col min="%d" max="%d" width="%s" customWidth="1" hidden="1"/>`,
 					c+1, c+1, formatNumber(w))
 			case hasW:
-				fmt.Fprintf(&b, `<col min="%d" max="%d" width="%s" customWidth="1"/>`,
+				fmt.Fprintf(&cb, `<col min="%d" max="%d" width="%s" customWidth="1"/>`,
 					c+1, c+1, formatNumber(w))
 			default:
-				fmt.Fprintf(&b, `<col min="%d" max="%d" hidden="1"/>`, c+1, c+1)
+				fmt.Fprintf(&cb, `<col min="%d" max="%d" hidden="1"/>`, c+1, c+1)
 			}
 		}
-		b.WriteString(`</cols>`)
+		cb.WriteString(`</cols>`)
+		addSeg(worksheetChildOrder["cols"], cb.String())
 	}
 
-	b.WriteString(`<sheetData>`)
-
-	rowSet := make(map[uint32]bool, len(meta.HiddenRows))
+	var sd strings.Builder
+	sd.WriteString(`<sheetData>`)
+	rowSet := make(map[uint32]bool, len(meta.HiddenRows)+len(meta.RowHeights))
 	for r := range meta.HiddenRows {
+		rowSet[r] = true
+	}
+	for r := range meta.RowHeights {
 		rowSet[r] = true
 	}
 	for _, oc := range cells {
@@ -395,50 +448,97 @@ func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared
 	sort.Slice(rows, func(i, j int) bool { return rows[i] < rows[j] })
 	cellIdx := 0
 	for _, r := range rows {
-		b.WriteString(`<row r="`)
-		b.WriteString(strconv.FormatUint(uint64(r)+1, 10))
-		b.WriteString(`"`)
+		sd.WriteString(`<row r="`)
+		sd.WriteString(strconv.FormatUint(uint64(r)+1, 10))
+		sd.WriteString(`"`)
 		if h, ok := meta.RowHeights[r]; ok {
-			fmt.Fprintf(&b, ` ht="%s" customHeight="1"`, formatNumber(h))
+			fmt.Fprintf(&sd, ` ht="%s" customHeight="1"`, formatNumber(h))
 		}
 		if meta.HiddenRows[r] {
-			b.WriteString(` hidden="1"`)
+			sd.WriteString(` hidden="1"`)
 		}
-		b.WriteString(`>`)
+		sd.WriteString(`>`)
 		for cellIdx < len(cells) && cells[cellIdx].coord.Row() == r {
 			sc, hasShared := shared[cells[cellIdx].coord]
-			b.WriteString(cellXML(snap, cells[cellIdx], cmIndex[cells[cellIdx].coord], sc, hasShared))
+			sd.WriteString(cellXML(snap, cells[cellIdx], cmIndex[cells[cellIdx].coord], dynErrAnchors[cells[cellIdx].coord], sc, hasShared))
 			cellIdx++
 		}
-		b.WriteString(`</row>`)
+		sd.WriteString(`</row>`)
 	}
-	b.WriteString(`</sheetData>`)
+	sd.WriteString(`</sheetData>`)
+	addSeg(worksheetChildOrder["sheetData"], sd.String())
 
 	if meta.Protected {
-		b.WriteString(`<sheetProtection sheet="1"/>`)
+		addSeg(worksheetChildOrder["sheetProtection"], `<sheetProtection sheet="1"/>`)
 	}
 	if len(meta.Merges) > 0 {
-		fmt.Fprintf(&b, `<mergeCells count="%d">`, len(meta.Merges))
+		var mb strings.Builder
+		fmt.Fprintf(&mb, `<mergeCells count="%d">`, len(meta.Merges))
 		for _, m := range meta.Merges {
-			fmt.Fprintf(&b, `<mergeCell ref="%s"/>`, mergeRef(m))
+			fmt.Fprintf(&mb, `<mergeCell ref="%s"/>`, mergeRef(m))
 		}
-		b.WriteString(`</mergeCells>`)
-	}
-	for _, raw := range mid {
-		b.WriteString(raw)
+		mb.WriteString(`</mergeCells>`)
+		addSeg(worksheetChildOrder["mergeCells"], mb.String())
 	}
 	if len(tables) > 0 {
-		fmt.Fprintf(&b, `<tableParts count="%d">`, len(tables))
+		var tb strings.Builder
+		fmt.Fprintf(&tb, `<tableParts count="%d">`, len(tables))
 		for _, t := range tables {
-			fmt.Fprintf(&b, `<tablePart r:id="%s"/>`, esc(t.relID))
+			fmt.Fprintf(&tb, `<tablePart r:id="%s"/>`, esc(t.relID))
 		}
-		b.WriteString(`</tableParts>`)
+		tb.WriteString(`</tableParts>`)
+		addSeg(worksheetChildOrder["tableParts"], tb.String())
 	}
-	for _, raw := range post {
-		b.WriteString(raw)
+
+	sort.SliceStable(segs, func(i, j int) bool {
+		if segs[i].order != segs[j].order {
+			return segs[i].order < segs[j].order
+		}
+		return segs[i].seq < segs[j].seq
+	})
+
+	var b strings.Builder
+	b.WriteString(xmlHeader)
+	b.WriteString(`<worksheet xmlns="` + nsSpreadsheetML + `"`)
+	if needR || hasRootAttr(rootAttrs, "xmlns:r") {
+		b.WriteString(` xmlns:r="` + nsRelationships + `"`)
+	}
+	writeExtraRootAttrs(&b, rootAttrs)
+	b.WriteString(`>`)
+	for _, s := range segs {
+		b.WriteString(s.xml)
 	}
 	b.WriteString(`</worksheet>`)
 	return b.String()
+}
+
+func rootAttrName(raw string) string {
+	if i := strings.IndexByte(raw, '='); i >= 0 {
+		return strings.TrimSpace(raw[:i])
+	}
+	return strings.TrimSpace(raw)
+}
+
+func hasRootAttr(attrs []string, name string) bool {
+	for _, a := range attrs {
+		if rootAttrName(a) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// writeExtraRootAttrs emits preserved namespace/compatibility root attributes,
+// skipping the default xmlns and xmlns:r that the writer controls itself.
+func writeExtraRootAttrs(b *strings.Builder, attrs []string) {
+	for _, a := range attrs {
+		name := rootAttrName(a)
+		if name == "xmlns" || name == "xmlns:r" {
+			continue
+		}
+		b.WriteString(" ")
+		b.WriteString(a)
+	}
 }
 
 func worksheetRelsXML(extraRels []engine.PackageRel, tables []tablePlan) string {
@@ -543,7 +643,7 @@ func mergeRef(m engine.MergeRange) string {
 	return first + ":" + last
 }
 
-func cellXML(snap *engine.Snapshot, oc outCell, cm int, shared sharedFormulaCell, hasShared bool) string {
+func cellXML(snap *engine.Snapshot, oc outCell, cm int, dynErr bool, shared sharedFormulaCell, hasShared bool) string {
 	ref := cell.ColumnName(oc.coord.Col()) + strconv.FormatUint(uint64(oc.coord.Row())+1, 10)
 	val := oc.val
 	var attr, inner string
@@ -559,6 +659,15 @@ func cellXML(snap *engine.Snapshot, oc outCell, cm int, shared sharedFormulaCell
 		encoded := encodeOOXMLText(oc.formula)
 		if rect, ok := snap.ArrayRefs[oc.coord]; ok {
 			inner = `<f t="array" ref="` + rangeRef(rect.R1, rect.C1, rect.R2, rect.C2) + `">` + esc(encoded) + "</f>"
+		} else if dynErr {
+			// A blocked spill (or dynamic-array #CALC!) is still a dynamic array
+			// formula. Excel writes it with a single-cell array ref plus cm
+			// metadata, and flags blocked spills to always calculate.
+			calc := ""
+			if val.Type == cell.TypeError && val.Err == cell.ErrSpill {
+				calc = ` aca="1" ca="1"`
+			}
+			inner = `<f t="array"` + calc + ` ref="` + ref + `">` + esc(encoded) + "</f>"
 		} else if hasShared {
 			if shared.master {
 				inner = `<f t="shared" ref="` + shared.ref + `" si="` + strconv.Itoa(shared.si) + `">` + esc(encoded) + "</f>"
@@ -579,7 +688,14 @@ func cellXML(snap *engine.Snapshot, oc outCell, cm int, shared sharedFormulaCell
 			inner += "<v>" + esc(encodeOOXMLText(snap.In.Get(val.Handle))) + "</v>"
 		case cell.TypeError:
 			attr = ` t="e"`
-			inner += "<v>" + esc(val.Err.Literal()) + "</v>"
+			// Excel's file format has no cached-value encoding for the newer
+			// #SPILL! and #CALC! errors; Excel itself stores #VALUE! and
+			// recalculates the formula on load.
+			lit := val.Err.Literal()
+			if val.Err == cell.ErrSpill || val.Err == cell.ErrCalc {
+				lit = "#VALUE!"
+			}
+			inner += "<v>" + esc(lit) + "</v>"
 		}
 	} else {
 		switch val.Type {
@@ -643,8 +759,11 @@ func contentTypesXML(sheetCount, tableCount int, hasMetadata bool, extras engine
 	generated := map[string]bool{
 		"/xl/workbook.xml": true, "/xl/styles.xml": true, "/xl/metadata.xml": true,
 	}
-	for i := 1; i <= sheetCount; i++ {
-		part := fmt.Sprintf("/xl/worksheets/sheet%d.xml", i)
+	for i := 0; i < sheetCount; i++ {
+		if _, isChart := extras.ChartSheetRelIDs[uint16(i)]; isChart {
+			continue
+		}
+		part := fmt.Sprintf("/xl/worksheets/sheet%d.xml", i+1)
 		generated[part] = true
 		fmt.Fprintf(&b, `<Override PartName="%s" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, part)
 	}
@@ -675,29 +794,85 @@ func rootRelsXML(officeID string, extras []engine.PackageRel) string {
 	return b.String()
 }
 
-func workbookXML(snap *engine.Snapshot, sheetRelIDs []string, extraElements []string) string {
-	var b strings.Builder
-	b.WriteString(xmlHeader)
-	b.WriteString(`<workbook xmlns="` + nsSpreadsheetML + `" xmlns:r="` + nsRelationships + `">`)
-	if snap.Date1904 {
-		b.WriteString(`<workbookPr date1904="1"/>`)
+// workbookChildOrder follows the OOXML CT_Workbook child sequence; Excel
+// rejects workbooks whose top-level children are out of schema order. Unknown
+// extension elements inherit the rank of the preceding known element so their
+// original placement (for example xr:revisionPtr before bookViews) is kept.
+var workbookChildOrder = map[string]int{
+	"fileVersion": 0, "fileSharing": 1, "workbookPr": 2,
+	"workbookProtection": 3, "bookViews": 4, "sheets": 5, "functionGroups": 6,
+	"externalReferences": 7, "definedNames": 8, "calcPr": 9, "oleSize": 10,
+	"customWorkbookViews": 11, "pivotCaches": 12, "smartTagPr": 13,
+	"smartTagTypes": 14, "webPublishing": 15, "fileRecoveryPr": 16,
+	"webPublishObjects": 17,
+	"extLst":            99,
+}
+
+var date1904AttrRe = regexp.MustCompile(`\s+date1904="([^"]*)"`)
+
+func normalizeWorkbookPr(raw string, date1904 bool) string {
+	if m := date1904AttrRe.FindStringSubmatch(raw); m != nil {
+		has := m[1] == "1" || strings.EqualFold(m[1], "true")
+		if has == date1904 {
+			return raw
+		}
+	} else if !date1904 {
+		return raw
 	}
-	if snap.StructureProtected {
-		b.WriteString(`<workbookProtection lockStructure="1"/>`)
+	cleaned := date1904AttrRe.ReplaceAllString(raw, "")
+	if !date1904 {
+		return cleaned
 	}
-	var extLst []string
+	if i := strings.LastIndex(cleaned, "/>"); i >= 0 {
+		return cleaned[:i] + ` date1904="1"` + cleaned[i:]
+	}
+	if i := strings.LastIndex(cleaned, ">"); i >= 0 {
+		return cleaned[:i] + ` date1904="1"` + cleaned[i:]
+	}
+	return cleaned
+}
+
+func workbookXML(snap *engine.Snapshot, sheetRelIDs []string, extraElements []string, rootAttrs []string) string {
+	type segment struct {
+		order int
+		seq   int
+		xml   string
+	}
+	var segs []segment
+	addSeg := func(order int, xml string) {
+		if xml == "" {
+			return
+		}
+		segs = append(segs, segment{order: order, seq: len(segs), xml: xml})
+	}
+	hasWorkbookPr := false
+	lastRank := -1
 	for _, raw := range extraElements {
-		switch elementLocalName(raw) {
-		case "extLst":
-			extLst = append(extLst, raw)
-			continue
-		case "workbookProtection":
+		name := elementLocalName(raw)
+		if name == "workbookProtection" {
 			// Emitted from Snapshot.StructureProtected.
 			continue
 		}
-		b.WriteString(raw)
+		order, ok := workbookChildOrder[name]
+		if !ok {
+			order = lastRank
+		} else {
+			lastRank = order
+		}
+		if name == "workbookPr" {
+			hasWorkbookPr = true
+			raw = normalizeWorkbookPr(raw, snap.Date1904)
+		}
+		addSeg(order, raw)
 	}
-	b.WriteString(`<sheets>`)
+	if snap.Date1904 && !hasWorkbookPr {
+		addSeg(workbookChildOrder["workbookPr"], `<workbookPr date1904="1"/>`)
+	}
+	if snap.StructureProtected {
+		addSeg(workbookChildOrder["workbookProtection"], `<workbookProtection lockStructure="1"/>`)
+	}
+	var sheets strings.Builder
+	sheets.WriteString(`<sheets>`)
 	for i, s := range snap.Sheets {
 		rid := ""
 		if i < len(sheetRelIDs) {
@@ -710,20 +885,23 @@ func workbookXML(snap *engine.Snapshot, sheetRelIDs []string, extraElements []st
 		case engine.SheetVeryHidden:
 			state = ` state="veryHidden"`
 		}
-		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="%s"%s/>`, esc(s.Name), i+1, esc(rid), state)
+		fmt.Fprintf(&sheets, `<sheet name="%s" sheetId="%d" r:id="%s"%s/>`, esc(s.Name), i+1, esc(rid), state)
 	}
-	b.WriteString(`</sheets>`)
+	sheets.WriteString(`</sheets>`)
+	addSeg(workbookChildOrder["sheets"], sheets.String())
 	if len(snap.Names) > 0 {
-		b.WriteString(`<definedNames>`)
+		var names strings.Builder
+		names.WriteString(`<definedNames>`)
 		for _, n := range snap.Names {
 			attr := ""
 			if n.Sheet >= 0 {
 				attr = fmt.Sprintf(` localSheetId="%d"`, n.Sheet)
 			}
 			body := strings.TrimPrefix(strings.TrimSpace(n.Formula), "=")
-			fmt.Fprintf(&b, `<definedName name="%s"%s>%s</definedName>`, esc(n.Name), attr, esc(encodeOOXMLText(body)))
+			fmt.Fprintf(&names, `<definedName name="%s"%s>%s</definedName>`, esc(n.Name), attr, esc(encodeOOXMLText(body)))
 		}
-		b.WriteString(`</definedNames>`)
+		names.WriteString(`</definedNames>`)
+		addSeg(workbookChildOrder["definedNames"], names.String())
 	}
 	var calcAttrs strings.Builder
 	calcAttrs.WriteString(`calcId="191029" fullCalcOnLoad="1"`)
@@ -734,15 +912,27 @@ func workbookXML(snap *engine.Snapshot, sheetRelIDs []string, extraElements []st
 	if snap.PrecisionAsDisplayed {
 		calcAttrs.WriteString(` precisionAsDisplayed="1"`)
 	}
-	fmt.Fprintf(&b, `<calcPr %s/>`, calcAttrs.String())
-	for _, raw := range extLst {
-		b.WriteString(raw)
+	addSeg(workbookChildOrder["calcPr"], fmt.Sprintf(`<calcPr %s/>`, calcAttrs.String()))
+
+	sort.SliceStable(segs, func(i, j int) bool {
+		if segs[i].order != segs[j].order {
+			return segs[i].order < segs[j].order
+		}
+		return segs[i].seq < segs[j].seq
+	})
+	var b strings.Builder
+	b.WriteString(xmlHeader)
+	b.WriteString(`<workbook xmlns="` + nsSpreadsheetML + `" xmlns:r="` + nsRelationships + `"`)
+	writeExtraRootAttrs(&b, rootAttrs)
+	b.WriteString(`>`)
+	for _, s := range segs {
+		b.WriteString(s.xml)
 	}
 	b.WriteString(`</workbook>`)
 	return b.String()
 }
 
-func workbookRelsXML(sheetRelIDs []string, stylesRelID, metaRelID string, extras []engine.PackageRel) string {
+func workbookRelsXML(sheetRelIDs []string, stylesRelID, metaRelID string, extras []engine.PackageRel, chartSheetRelIDs map[uint16]string) string {
 	var b strings.Builder
 	b.WriteString(xmlHeader)
 	b.WriteString(`<Relationships xmlns="` + nsPkgRels + `">`)
@@ -750,11 +940,14 @@ func workbookRelsXML(sheetRelIDs []string, stylesRelID, metaRelID string, extras
 		writeRel(&b, r)
 	}
 	for i, rid := range sheetRelIDs {
+		if _, isChart := chartSheetRelIDs[uint16(i)]; isChart {
+			continue
+		}
 		fmt.Fprintf(&b, `<Relationship Id="%s" Type="%s/worksheet" Target="worksheets/sheet%d.xml"/>`, esc(rid), nsRelationships, i+1)
 	}
 	fmt.Fprintf(&b, `<Relationship Id="%s" Type="%s/styles" Target="styles.xml"/>`, esc(stylesRelID), nsRelationships)
 	if metaRelID != "" {
-		fmt.Fprintf(&b, `<Relationship Id="%s" Type="%s/metadata" Target="metadata.xml"/>`, esc(metaRelID), nsRelationships)
+		fmt.Fprintf(&b, `<Relationship Id="%s" Type="%s/sheetMetadata" Target="metadata.xml"/>`, esc(metaRelID), nsRelationships)
 	}
 	b.WriteString(`</Relationships>`)
 	return b.String()
@@ -767,7 +960,7 @@ func dynamicMetadataXML(count int) string {
 	var b strings.Builder
 	b.WriteString(xmlHeader)
 	b.WriteString(`<metadata xmlns="` + nsSpreadsheetML + `" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">`)
-	b.WriteString(`<metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1"/></metadataTypes>`)
+	b.WriteString(`<metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes>`)
 	b.WriteString(`<futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>`)
 	fmt.Fprintf(&b, `<cellMetadata count="%d">`, count)
 	for i := 0; i < count; i++ {

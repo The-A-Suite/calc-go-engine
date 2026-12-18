@@ -1,6 +1,7 @@
 // Package engine wires the cell/storage model to the formula VM and exposes a
-// single-threaded workbook API: set values/formulas, calculate, and read a
-// consistent copy-on-write snapshot.
+// workbook API: set values/formulas, calculate dependency-ordered waves (with
+// optional multi-threaded evaluation), mutate structure, and read consistent
+// copy-on-write snapshots.
 package engine
 
 import (

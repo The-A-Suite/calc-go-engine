@@ -3,9 +3,11 @@
 //
 //	oracle emit <manifest.json>             Build the manifest for oracle.ps1.
 //	oracle merge <manifest.json> <out.json> Merge Excel results into fixtures.
+//	oracle export <dir>                     Write round-tripped corpus workbooks.
+//	oracle reopen-check <results.json>      Verify Excel reopen results are clean.
 //
-// The PowerShell script runs inside the Windows VM via WinApps/FreeRDP
-// RemoteApp and writes the results file; merge rewrites formula/testdata
+// The PowerShell scripts run inside the Windows VM via WinApps/FreeRDP
+// RemoteApp and write the results files; merge rewrites formula/testdata
 // fixtures with the Excel-computed expectations.
 package main
 
@@ -17,6 +19,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/The-A-Suite/calc-go-engine/xlsx"
 )
 
 type goldenFixture struct {
@@ -90,7 +94,7 @@ type caseResult struct {
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: oracle emit <manifest.json> | oracle merge <manifest.json> <results.json>")
+		fmt.Fprintln(os.Stderr, "usage: oracle emit <manifest.json> | oracle merge <manifest.json> <results.json> | oracle export <dir> | oracle reopen-check <results.json>")
 		os.Exit(2)
 	}
 	var err error
@@ -103,6 +107,10 @@ func main() {
 			os.Exit(2)
 		}
 		err = merge(os.Args[2], os.Args[3])
+	case "export":
+		err = exportRoundTrip(os.Args[2])
+	case "reopen-check":
+		err = reopenCheck(os.Args[2])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -297,6 +305,98 @@ func caseValue(c *goldenCase) string {
 
 func sameExpectation(kindA, valA, kindB, valB string) bool {
 	return kindA == kindB && valA == valB
+}
+
+func exportRoundTrip(outDir string) error {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return err
+	}
+	var paths []string
+	for _, pattern := range []string{
+		filepath.Join("xlsx", "testdata", "corpus", "*.xlsx"),
+		filepath.Join("xlsx", "testdata", "corpus_real", "*.xlsx"),
+	} {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, matches...)
+	}
+	sort.Strings(paths)
+	if len(paths) == 0 {
+		return fmt.Errorf("no corpus workbooks found")
+	}
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		name := filepath.Base(p)
+		if seen[name] {
+			return fmt.Errorf("duplicate corpus basename %q", name)
+		}
+		seen[name] = true
+		wb, err := xlsx.Open(p)
+		if err != nil {
+			return fmt.Errorf("%s: open: %w", p, err)
+		}
+		if _, err := wb.Calculate(); err != nil {
+			return fmt.Errorf("%s: calculate: %w", p, err)
+		}
+		data, err := xlsx.Marshal(wb)
+		if err != nil {
+			return fmt.Errorf("%s: marshal: %w", p, err)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("exported %d round-tripped workbooks -> %s\n", len(paths), outDir)
+	return nil
+}
+
+type reopenReport struct {
+	Oracle struct {
+		ExcelVersion string `json:"excelVersion"`
+		ExcelBuild   string `json:"excelBuild"`
+	} `json:"oracle"`
+	Error   string `json:"error"`
+	Results []struct {
+		File       string `json:"file"`
+		OK         bool   `json:"ok"`
+		Worksheets int    `json:"worksheets"`
+		Charts     int    `json:"charts"`
+		Error      string `json:"error"`
+	} `json:"results"`
+}
+
+func reopenCheck(resultsPath string) error {
+	data, err := os.ReadFile(resultsPath)
+	if err != nil {
+		return err
+	}
+	var rep reopenReport
+	if err := json.Unmarshal(data, &rep); err != nil {
+		return fmt.Errorf("parse reopen results: %w", err)
+	}
+	if rep.Error != "" {
+		return fmt.Errorf("reopen script failed: %s", rep.Error)
+	}
+	if len(rep.Results) == 0 {
+		return fmt.Errorf("reopen results are empty")
+	}
+	failures := 0
+	for _, r := range rep.Results {
+		if !r.OK {
+			failures++
+			fmt.Printf("FAIL %s: %s\n", r.File, r.Error)
+			continue
+		}
+		fmt.Printf("ok   %s (worksheets=%d charts=%d)\n", r.File, r.Worksheets, r.Charts)
+	}
+	fmt.Printf("Excel %s (build %s): %d/%d workbooks reopened cleanly\n",
+		rep.Oracle.ExcelVersion, rep.Oracle.ExcelBuild, len(rep.Results)-failures, len(rep.Results))
+	if failures > 0 {
+		return fmt.Errorf("%d workbooks failed to reopen in Excel", failures)
+	}
+	return nil
 }
 
 func marshal(v any) ([]byte, error) {

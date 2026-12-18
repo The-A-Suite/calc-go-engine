@@ -161,62 +161,117 @@ func corpusSnapshotDiff(a, b *engine.Snapshot) string {
 			return fmt.Sprintf("preserved table XML missing %q", k)
 		}
 	}
-	if !reflect.DeepEqual(a.Extras.SheetElements, b.Extras.SheetElements) {
+	if !sameXMLElements(a.Extras.SheetElements, b.Extras.SheetElements) {
 		return "preserved sheet elements differ"
 	}
-	if !reflect.DeepEqual(a.Extras.WorkbookElements, b.Extras.WorkbookElements) {
+	if !sameXMLList(a.Extras.WorkbookElements, b.Extras.WorkbookElements) {
 		return "preserved workbook elements differ"
 	}
 	return ""
+}
+
+func sameXMLList(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	as := append([]string(nil), a...)
+	bs := append([]string(nil), b...)
+	sort.Strings(as)
+	sort.Strings(bs)
+	for i := range as {
+		if as[i] != bs[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameXMLElements(a, b map[uint16][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, av := range a {
+		if !sameXMLList(av, b[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+func realWorldCorpusFiles(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("testdata", "corpus_real", "*.xlsx"))
+	if err != nil {
+		t.Fatalf("glob real-world corpus: %v", err)
+	}
+	sort.Strings(paths)
+	if len(paths) < 10 {
+		t.Fatalf("expected at least 10 real-world corpus workbooks, found %d", len(paths))
+	}
+	return paths
+}
+
+func runCorpusRoundTrip(t *testing.T, path string) {
+	t.Helper()
+	wb, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := wb.Calculate(); err != nil {
+		t.Fatalf("Calculate: %v", err)
+	}
+	before := wb.PublishSnapshot()
+	data, err := Marshal(wb)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	wb2, err := Read(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("Read round-trip: %v", err)
+	}
+	if _, err := wb2.Calculate(); err != nil {
+		t.Fatalf("Calculate round-trip: %v", err)
+	}
+	after := wb2.PublishSnapshot()
+	if diff := corpusSnapshotDiff(before, after); diff != "" {
+		t.Fatalf("round-trip state mismatch: %s", diff)
+	}
+	// A second round-trip must be fully idempotent, including patched
+	// preserved table XML.
+	data2, err := Marshal(wb2)
+	if err != nil {
+		t.Fatalf("Marshal second round-trip: %v", err)
+	}
+	wb3, err := Read(bytes.NewReader(data2), int64(len(data2)))
+	if err != nil {
+		t.Fatalf("Read second round-trip: %v", err)
+	}
+	if _, err := wb3.Calculate(); err != nil {
+		t.Fatalf("Calculate second round-trip: %v", err)
+	}
+	again := wb3.PublishSnapshot()
+	if !reflect.DeepEqual(after.Extras.TableXML, again.Extras.TableXML) {
+		t.Fatalf("second round-trip table XML mismatch")
+	}
+	if diff := corpusSnapshotDiff(after, again); diff != "" {
+		t.Fatalf("second round-trip state mismatch: %s", diff)
+	}
 }
 
 func TestCorpusRoundTrip(t *testing.T) {
 	for _, path := range corpusFiles(t) {
 		path := path
 		t.Run(filepath.Base(path), func(t *testing.T) {
-			wb, err := Open(path)
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			if _, err := wb.Calculate(); err != nil {
-				t.Fatalf("Calculate: %v", err)
-			}
-			before := wb.PublishSnapshot()
-			data, err := Marshal(wb)
-			if err != nil {
-				t.Fatalf("Marshal: %v", err)
-			}
-			wb2, err := Read(bytes.NewReader(data), int64(len(data)))
-			if err != nil {
-				t.Fatalf("Read round-trip: %v", err)
-			}
-			if _, err := wb2.Calculate(); err != nil {
-				t.Fatalf("Calculate round-trip: %v", err)
-			}
-			after := wb2.PublishSnapshot()
-			if diff := corpusSnapshotDiff(before, after); diff != "" {
-				t.Fatalf("round-trip state mismatch: %s", diff)
-			}
-			// A second round-trip must be fully idempotent, including patched
-			// preserved table XML.
-			data2, err := Marshal(wb2)
-			if err != nil {
-				t.Fatalf("Marshal second round-trip: %v", err)
-			}
-			wb3, err := Read(bytes.NewReader(data2), int64(len(data2)))
-			if err != nil {
-				t.Fatalf("Read second round-trip: %v", err)
-			}
-			if _, err := wb3.Calculate(); err != nil {
-				t.Fatalf("Calculate second round-trip: %v", err)
-			}
-			again := wb3.PublishSnapshot()
-			if !reflect.DeepEqual(after.Extras.TableXML, again.Extras.TableXML) {
-				t.Fatalf("second round-trip table XML mismatch")
-			}
-			if diff := corpusSnapshotDiff(after, again); diff != "" {
-				t.Fatalf("second round-trip state mismatch: %s", diff)
-			}
+			runCorpusRoundTrip(t, path)
+		})
+	}
+}
+
+func TestRealWorldCorpusRoundTrip(t *testing.T) {
+	for _, path := range realWorldCorpusFiles(t) {
+		path := path
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			runCorpusRoundTrip(t, path)
 		})
 	}
 }

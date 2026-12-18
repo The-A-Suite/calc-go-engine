@@ -68,6 +68,96 @@ type rawXMLChild struct {
 	Raw  string
 }
 
+// extractRootAttrs returns the root element's xmlns declarations and
+// mc:Ignorable-style compatibility attributes verbatim. Preserved child
+// elements such as sheetFormatPr may use prefixes (x14ac:) declared on the
+// original root, so the writer must carry these declarations over.
+func extractRootAttrs(data []byte) []string {
+	i := 0
+	for i < len(data) {
+		idx := bytes.IndexByte(data[i:], '<')
+		if idx < 0 {
+			return nil
+		}
+		p := i + idx
+		if end, ok := skipXMLSpecial(data, p); ok {
+			if end < 0 {
+				return nil
+			}
+			i = end
+			continue
+		}
+		if bytes.HasPrefix(data[p:], []byte("</")) {
+			return nil
+		}
+		_, tagEnd := scanTagEnd(data, p)
+		if tagEnd < 0 {
+			return nil
+		}
+		end := tagEnd - 1
+		for end > p && (data[end-1] == '/' || isXMLSpaceByte(data[end-1])) {
+			end--
+		}
+		return rootAttrsFromTag(string(data[p+1 : end]))
+	}
+	return nil
+}
+
+func rootAttrsFromTag(tag string) []string {
+	i := 0
+	for i < len(tag) && !isXMLSpaceByte(tag[i]) {
+		i++
+	}
+	var out []string
+	for i < len(tag) {
+		for i < len(tag) && isXMLSpaceByte(tag[i]) {
+			i++
+		}
+		if i >= len(tag) {
+			break
+		}
+		nameStart := i
+		for i < len(tag) && tag[i] != '=' && !isXMLSpaceByte(tag[i]) {
+			i++
+		}
+		name := strings.TrimSpace(tag[nameStart:i])
+		for i < len(tag) && isXMLSpaceByte(tag[i]) {
+			i++
+		}
+		if i >= len(tag) || tag[i] != '=' {
+			break
+		}
+		i++
+		for i < len(tag) && isXMLSpaceByte(tag[i]) {
+			i++
+		}
+		if i >= len(tag) {
+			break
+		}
+		q := tag[i]
+		if q != '"' && q != '\'' {
+			break
+		}
+		i++
+		valStart := i
+		for i < len(tag) && tag[i] != q {
+			i++
+		}
+		val := tag[valStart:i]
+		if i < len(tag) {
+			i++
+		}
+		if name == "xmlns" || strings.HasPrefix(name, "xmlns:") || strings.HasSuffix(name, ":Ignorable") {
+			out = append(out, name+"="+string(q)+val+string(q))
+		}
+	}
+	return out
+}
+
+func isXMLSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
 // extractUnknownChildren scans an XML document and returns raw byte slices of
 // direct children of the root element whose local names are not handled.
 func extractUnknownChildren(data []byte, handled map[string]bool) []rawXMLChild {

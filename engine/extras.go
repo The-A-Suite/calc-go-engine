@@ -33,7 +33,10 @@ type PackageExtras struct {
 	WorkbookRels         []PackageRel
 	SheetRels            map[uint16][]PackageRel
 	SheetElements        map[uint16][]string
+	SheetRootAttrs       map[uint16][]string // preserved root xmlns:*/mc:Ignorable attributes per sheet
+	ChartSheetRelIDs     map[uint16]string   // sheet index -> preserved workbook relationship id for chart sheets
 	WorkbookElements     []string
+	WorkbookRootAttrs    []string // preserved root xmlns:*/mc:Ignorable attributes on workbook.xml
 }
 
 type packageExtras = PackageExtras
@@ -45,6 +48,7 @@ func (e PackageExtras) clone() PackageExtras {
 		RootRels:             append([]PackageRel(nil), e.RootRels...),
 		WorkbookRels:         append([]PackageRel(nil), e.WorkbookRels...),
 		WorkbookElements:     append([]string(nil), e.WorkbookElements...),
+		WorkbookRootAttrs:    append([]string(nil), e.WorkbookRootAttrs...),
 	}
 	if len(e.Parts) > 0 {
 		out.Parts = make(map[string][]byte, len(e.Parts))
@@ -68,6 +72,18 @@ func (e PackageExtras) clone() PackageExtras {
 		out.SheetElements = make(map[uint16][]string, len(e.SheetElements))
 		for k, v := range e.SheetElements {
 			out.SheetElements[k] = append([]string(nil), v...)
+		}
+	}
+	if len(e.SheetRootAttrs) > 0 {
+		out.SheetRootAttrs = make(map[uint16][]string, len(e.SheetRootAttrs))
+		for k, v := range e.SheetRootAttrs {
+			out.SheetRootAttrs[k] = append([]string(nil), v...)
+		}
+	}
+	if len(e.ChartSheetRelIDs) > 0 {
+		out.ChartSheetRelIDs = make(map[uint16]string, len(e.ChartSheetRelIDs))
+		for k, v := range e.ChartSheetRelIDs {
+			out.ChartSheetRelIDs[k] = v
 		}
 	}
 	return out

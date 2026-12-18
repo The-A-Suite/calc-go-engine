@@ -1,3 +1,5 @@
+// Package storage provides the sparse tiled grid, columnar segments, and
+// generational object slab backing workbook cell storage.
 package storage
 
 import "github.com/The-A-Suite/calc-go-engine/cell"

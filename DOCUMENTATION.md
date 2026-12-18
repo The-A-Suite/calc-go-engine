@@ -2094,8 +2094,18 @@ corpus round-trips, benchmark targets.
   golden corpus to 648 cases across 14 fixtures (`TestGoldenCorpusSize`
   enforces the 500+ gate) while adding 21 math/stat/lookup functions and
   `YEARFRAC`/`LEFT`/`RIGHT`/`INDEX` parity fixes. The registered function
-  count is 245; the test suite has 339 Go test functions across 88 `_test.go`
-  files, 5 fuzz targets, and 12 benchmarks.
+  count is 245; the test suite has 341 Go test functions across 88 `_test.go`
+  files, 5 fuzz targets, and 12 benchmarks. A 21-file Apache POI real-world
+  `.xlsx` corpus under `xlsx/testdata/corpus_real/` (`SOURCES.json`) exercises
+  charts/chart sheets, pivot tables, tables, comments, validations, shared
+  formulas, Unicode sheet names, and dynamic arrays; round-trip parity fixes
+  cover OOXML worksheet/workbook schema ordering, preserved root namespace
+  attributes, chart-sheet relationships/parts, case-insensitive ZIP part
+  lookup, row heights without cells, and dynamic-array metadata
+  (`cm`/XLDAPR + `/sheetMetadata` relationship; blocked spills and `#CALC!`
+  round-tripped as Excel-compatible `t="array"` cells with cached `#VALUE!`).
+  `tools/oracle/reopen.sh` opens all 33 exported corpus workbooks in desktop
+  Excel without repair (33/33 clean on Excel 16.0 build 20625).
 - The current release is `1.4.1`; the Prod-ready hardening gate (`1.5.0`) is
   pending, and incompatible public API changes move to `2.0.0`.
 
@@ -2168,8 +2178,10 @@ Current documented gaps:
   regenerated via `tools/oracle`; cases outside that corpus (for example
   `INFO("system")`, `XLOOKUP`/`XMATCH`, `NETWORKDAYS.INTL`/`WORKDAY.INTL`,
   `DAYS`, and the `TEXTSPLIT`/`TEXTBEFORE`/`TEXTAFTER`/`VALUETOTEXT`/
-  `ARRAYTOTEXT` family) remain covered by hand tests. An external real-world
-  `.xlsx` corpus is still outstanding for the Prod-ready gate.
+  `ARRAYTOTEXT` family) remain covered by hand tests. The real-world Apache POI
+  corpus under `xlsx/testdata/corpus_real/` (21 files with `SOURCES.json`) runs
+  two-pass round-trip idempotence, and all 33 exported corpus workbooks reopen
+  cleanly in desktop Excel via `tools/oracle/reopen.sh`.
 - Incremental recalculation applies only to workbooks without volatile/dynamic
   formulas (`RAND`, `RANDBETWEEN`, `RANDARRAY`, `NOW`, `TODAY`, `OFFSET`,
   `INDIRECT`) or array/spill/CSE footprints; those workbooks take a full wave.
@@ -2241,11 +2253,16 @@ Current documented gaps:
 - The checked-in `.xlsx` corpus has 12 LibreOffice 24.2-generated workbooks
   covering values, formulas, styles/formatting, merges/layout, cross-sheet
   references and defined names, rich text/hyperlinks, dates, errors, larger
-  grids, Unicode/whitespace, ListObject tables, and validation metadata. The
-  external multi-version Excel corpus (10+ files from different Excel versions)
-  and 500+ Excel-authored golden corpus remain Prod-ready gate items; the
+  grids, Unicode/whitespace, ListObject tables, and validation metadata, plus
+  21 real-world Apache POI workbooks under `xlsx/testdata/corpus_real/`
+  (`SOURCES.json`) covering charts/chart sheets, pivots, tables, comments,
+  validations, shared formulas, Unicode sheet names, and dynamic arrays.
+  Workbooks that desktop Excel cannot open at all (for example the historical
+  `123233_charts.xlsx` sample) are excluded. Desktop Excel reopen verification
+  is `tools/oracle/reopen.sh` (33/33 clean on Excel 16.0 build 20625); the
   LibreOffice reopen verification test is opt-in via
-  `CALC_XLSX_CORPUS_REOPEN=1`.
+  `CALC_XLSX_CORPUS_REOPEN=1`. The 500+ Excel-authored golden corpus remains a
+  Prod-ready gate item.
 - Structural edits rewrite formulas at the token level; structured references,
   defined names, comments, and unsupported syntax inside formulas are left as
   text (defined names themselves are rewritten). `CopyRange`/`MoveRange` copy
