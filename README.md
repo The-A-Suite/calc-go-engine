@@ -1,15 +1,16 @@
 # calc-go-engine
 
-**Status: under active development. Version `1.4.1`, API unstable, not production-ready.**
+**Status: version `1.5.0` — Production Readiness hardening complete under the documented scope limits. API remains pre-2.0 and may change in minor releases.**
 
 A headless, embeddable, Excel-compatible calculation engine written in Go:
 formula parsing and evaluation, a workbook model with dependency-driven
 recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
 
-> This project is a work in progress. Capabilities are delivered version by
-> version (see [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)). Expect incomplete
-> features; incompatible public API changes follow
-> [`VERSIONING.md`](VERSIONING.md). Do not use it in production yet.
+> Capabilities are delivered version by version (see
+> [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)). Incompatible
+> public API changes follow [`VERSIONING.md`](VERSIONING.md); see
+> [Scope limits and future work](#scope-limits-and-future-work) for documented
+> limits before adopting in production.
 
 ***
 
@@ -24,9 +25,12 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
 - **Workbook engine** — set values/formulas, dependency-ordered recalculation,
   cycles zeroed, sorted change patches, immutable snapshots. Incremental
   dirty-set recalculation tracks changed inputs through a cached reverse
-  precedence index (direct refs, ranges, defined names, structured refs) and
-  falls back to a full wave for volatile/dynamic formulas and array/spill
-  workbooks. Calculation modes (`CalcManual` default, `CalcAuto`,
+  precedence index (direct refs, ranges, defined names, structured refs,
+  spill/CSE/data-table footprints) and handles volatile/dynamic formulas,
+  dynamic-array spills, and data tables without falling back to full-workbook
+  waves: volatile cells reseed each wave, dynamic dependencies converge through
+  extra passes, and spill-footprint growth expands the dirty closure.
+  Calculation modes (`CalcManual` default, `CalcAuto`,
   `CalcAutoExceptTables`), `BeginBatch`/`CommitBatch` coalescing,
   `EngineStats.PendingDirtyCount`, and `PrecisionAsDisplayed` rounding are
   exposed on the workbook. Dynamic `OFFSET`/`INDIRECT` references converge
@@ -37,8 +41,8 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   values from formula parses. `Display`/`DisplayWithOptions` return formatted
   text plus structured format metadata (colors, conditional sections,
   accounting padding/fill); data tables (`SetDataTable`, `=TABLE(...)`), named
-  scenarios (`SetScenario`/`EvaluateScenario`), and `GoalSeekWithOptions` cover
-  what-if analysis.
+  scenarios (`SetScenario`/`EvaluateScenario`), pivot-table models with
+  `GETPIVOTDATA` resolution, and `GoalSeekWithOptions` cover what-if analysis.
 - **Dynamic arrays & spills** — array results spill from their anchor into ghost
   cells with deterministic upper-left-first conflict resolution, `#SPILL!` for
   blocked anchors, ghost read/write protection (`ErrSpillProtected`), the `A1#`
@@ -54,17 +58,22 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   `InsertCols`/`DeleteCols`/`DeleteSheet` with formula and defined-name
   reference rewriting, `CopyRange`/`MoveRange` (including cross-sheet cut/paste
   with qualified reference rewriting), `PasteSpecial` (values/formulas/
-  formats/column widths/transpose/skip blanks), `FillSeries` (copy, linear,
+  formats/column widths/transpose/skip blanks, including transposed formula
+  reference rewriting), `FillSeries` (copy, linear,
   day, weekday, month-name/date, year), `SortRange` with formula translation,
   `FindAll`/`FindReplace`, `ClearContents`/`ClearFormats`, merged-cell write
   redirection (`MergeCells`/`UnmergeCells`), sheet visibility
   (visible/hidden/veryHidden), hidden rows/columns feeding
-  `SUBTOTAL`/`AGGREGATE`, sheet/workbook-structure protection flags,
+  `SUBTOTAL`/`AGGREGATE`, sheet/workbook-structure protection flags with
+  legacy and modern OOXML password-hash modeling (`PasswordHash`,
+  `SetSheetProtectionPassword`, `VerifySheetPassword`,
+  `SetWorkbookStructurePassword`, `VerifyWorkbookStructurePassword`),
   copy-on-write undo/redo (`Undo`/`Redo`, grouped commands, undo depth cap,
   `EditCommand` pin sets, redo-tail truncation), Brent `GoalSeek` and
   `GoalSeekWithOptions` (`#REF!`/rollback safety, explicit brackets), 1D/2D
-  `{=TABLE(...)}` data tables (`CalcAutoExceptTables` deferral, `.calcbin`
-  round-trip), and named scenario evaluation with state restoration.
+  `{=TABLE(...)}` data tables (`CalcAutoExceptTables` deferral, `.calcbin` and
+  OOXML `<f t="dataTable">` round-trip), and named scenario
+  evaluation/state restoration with `.calcbin`/`.xlsx` persistence.
 - **App/analytics enablement** — JSON-friendly patch and viewport projections
   (`EncodePatch` → `PatchUpdate`/`CellUpdate`/`CellValueData`;
   `ViewportCells` → sparse `DisplayCell` with resolved values, display text,
@@ -72,16 +81,18 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   package for nullable typed columns, filter/select/take/sort, aggregates,
   grouped aggregation, and snapshot range/Excel-table bridges.
 - **Persistence** — versioned `.calcbin` binary snapshots
-  (`MarshalCalcBin`/`UnmarshalCalcBin`, `FuncTableHash`, SHA-256 checksum) and
-  `.xlsx` unknown-part passthrough.
+  (`MarshalCalcBin`/`UnmarshalCalcBin`, `FuncTableHash`, SHA-256 checksum;
+  scenarios, data tables, and protection hashes included), `.xlsx` data-table
+  (`<f t="dataTable">`), scenario (`<scenarios>`), and protection password-hash
+  round-trip, plus `.xlsx` unknown-part passthrough.
 - **`LET`/`LAMBDA` & combinators** — lexical scopes, capture-by-value closures,
   currying, optional bracketed parameters with `ISOMITTED`, defined-name and
   LET recursion, tail-call trampolining, plus `MAP`, `REDUCE`, `SCAN`, `BYROW`,
   `BYCOL`, and `MAKEARRAY`.
-- **245 built-in functions** — aggregates and criteria, statistics/regression
+- **246 built-in functions** — aggregates and criteria, statistics/regression
   (including `AVEDEV`/`DEVSQ`), text, math (including rounding, combinatorics,
   and trig/hyperbolic), information, date/time, lookup/reference (including
-  `LOOKUP`), financial, lazy
+  `LOOKUP` and `GETPIVOTDATA`), financial, lazy
   `IF`-family, deterministic `RAND`/`RANDBETWEEN`/`RANDARRAY`, and dynamic-array
   shaping (`SEQUENCE`, `FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `HSTACK`,
   `VSTACK`, `TOCOL`, `TOROW`, `WRAPCOLS`, `WRAPROWS`, `TAKE`, `DROP`, `EXPAND`,
@@ -153,7 +164,7 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   preservation of unsupported formulas with their cached values, per-cell
   rich-text run preservation, and source table XML preservation with range
   patching.
-- **Verification** — 352 Go test functions across 92 `_test.go` files,
+- **Verification** — 368 Go test functions across 102 `_test.go` files,
   `-race` coverage, 648 checked-in Excel-authored golden fixture cases across
   14 JSON fixtures generated from desktop Microsoft Excel 16.0 via
   `tools/oracle` (`TestGoldenCorpusSize` enforces the 500+ gate), a 12-file
@@ -163,53 +174,57 @@ recalculation, Excel number/date formatting, and a practical `.xlsx` subset.
   two-pass round-trip idempotence; all 33 exported corpus workbooks reopen
   cleanly in desktop Excel (`tools/oracle/reopen.sh`, Excel 16.0 build 20625),
   5 fuzz targets (including engine `FuzzFormulaEngine`, 31.1M-execution
-  1-hour campaign clean), 12 benchmarks (`BenchmarkVLookupTable_50k`,
-  `BenchmarkDynamicArraySpill_10k`, the §12.2 v4 targets now met:
-  `BenchmarkLinearChain_100k` ~19–21 ms, `BenchmarkFanOut_100k` ~11–12 ms,
-  `BenchmarkColumnarSum_1M` ~1.2 ms, and the Production Readiness blocker
-  benchmarks), a repeatable multi-trial sign-off harness
+  1-hour campaign clean plus a 10-minute/5.4M-execution post-fix hardening
+  campaign clean with saved parity seeds), 12 benchmarks
+  (`BenchmarkVLookupTable_50k`, `BenchmarkDynamicArraySpill_10k`, the §12.2
+  targets met on the `GOMAXPROCS=6` gate: worst `BenchmarkLinearChain_100k`
+  24.28 ms, `BenchmarkFanOut_100k` 14.73 ms, `BenchmarkColumnarSum_1M`
+  1.32 ms, and the Production Readiness blocker benchmarks; 10/10 sign-off
+  checks pass), a repeatable multi-trial sign-off harness
   (`go run ./tools/benchsignoff`), and CI.
 
-## Not implemented yet
+## Scope limits and future work
+
+### Deliberate scope limits
 
 - Legacy CSE array formulas imported without dynamic-array metadata keep a
-  fixed footprint (dynamic arrays with `cm`/`XLDAPR` metadata round-trip
-  dynamically).
-- Remaining v4 spec item: OpenTelemetry span export (deferred to keep the
-  module zero-dependency; telemetry is exposed through `EngineStats` and
-  `RecalcPatch`). Two-tier slab copy-promotion/pin sets, `ColumnSegment`
-  promotion with `RangeView.ForEachBlock`, lock-free work-stealing queues, and
-  the strict §12.2 benchmarks are implemented (`BenchmarkLinearChain_100k`
-  ~19–21 ms, `BenchmarkFanOut_100k` ~11–12 ms, `BenchmarkColumnarSum_1M`
-  ~1.2 ms).
-- Remaining Prod-ready release-gate work: final Production Readiness Blockers
-  sign-off on the reference hardware (8-core, 16 GB). The 500+ Excel-authored
-  golden corpus is generated from desktop Excel via `tools/oracle`; the
-  21-file Apache POI real-world `.xlsx` corpus lives under
-  `xlsx/testdata/corpus_real/`, and `tools/oracle/reopen.sh` verifies all 33
-  exported corpus workbooks open in desktop Excel without repair. UX-5
-  delivered streaming worksheet decoding, shared-formula compression on write,
-  engine fuzzing, the 12-file LibreOffice corpus, all seven missing blocker
-  benchmarks (local targets met), and the fuzz/corpus-found fixes (see
-  [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md#5-post-v5-excel-ux-track-implemented)).
-- Incremental recalculation excludes workbooks containing volatile/dynamic
-  formulas or array/spill/data-table footprints (they use full waves).
-  `CalcAutoExceptTables` defers data-table bodies until `RecalculateTables` or
-  an explicit `Calculate`. OOXML `<f t="dataTable">` parts are not converted to
-  engine data-table metadata (xlsx body cells round-trip as values), and named
-  scenarios are in-memory only.
+  fixed footprint (Excel-compatible); dynamic arrays carrying `cm`/`XLDAPR`
+  metadata round-trip dynamically.
+- `CalcAutoExceptTables` defers data-table bodies until `RecalculateTables` or
+  an explicit `Calculate`; explicit calculation flushes deferred table work.
+- OpenTelemetry span export is deferred to preserve the zero-dependency
+  guarantee; telemetry is exposed through `EngineStats` and `RecalcPatch`.
 - `columnar` tables are optional in-memory analytics views (float64/bool/string
-  columns, null masks); they are not formula-addressable and are not persisted
+  columns, null masks): they are not formula-addressable and are not persisted
   by `.xlsx`/`.calcbin`. The serialization/viewport APIs are read-only
-  projections; the Wails/UI app track remains a separate repository.
-- `PasteSpecial` transposition of cells containing formulas returns an error
-  (values/formats transpose freely); protection flags are enforced
-  headlessly but password hashes are not modeled, and hidden-column metadata is
-  preserved while `SUBTOTAL`/`AGGREGATE` hidden filtering applies to hidden
-  rows.
-- `.xlsx` unknown parts are preserved verbatim, but elements inside preserved
-  sheet XML that reference non-hyperlink relationships rely on their original
-  relationship IDs; generated tables avoid those IDs.
+  projections, and the Wails/UI app track remains a separate repository.
+- Protection flags, legacy/modern password hashes, and per-permission
+  `SheetProtectionOptions` (format/insert/delete/sort/auto-filter/pivot flags)
+  plus workbook lock flags round-trip through `.xlsx` and `.calcbin`; fine-
+  grained per-cell locked/unlocked style enforcement remains coarse headless
+  protection. Hidden-column metadata is preserved; `SUBTOTAL`/`AGGREGATE`
+  hidden filtering applies to hidden rows, matching Excel.
+- Pivot-table models are read-only inputs for `GETPIVOTDATA` (loaded from OOXML
+  pivot caches on `.xlsx` read or set via `SetPivotTable`); pivot refresh and
+  pivot-layout editing are not modeled. Chart rendering/editing remains in the
+  separate UI track.
+- OOXML `<f t="dataTable">` and `<scenarios>` blocks round-trip through `.xlsx`;
+  scenario groups are per-sheet and limited to inputs on that sheet, while
+  `.calcbin` preserves cross-sheet scenario inputs. Data-table body cells are
+  cached values and are recalculated on load/refresh.
+- `.xlsx` unknown parts are preserved verbatim; elements inside preserved sheet
+  XML that reference non-hyperlink relationships rely on their original
+  relationship IDs, and generated tables avoid those IDs.
+
+### Release status and future work
+
+- `1.5.0` (2026-12-19) completes the Production Readiness hardening gate:
+  `-race` suite, golden/corpus round-trips, desktop Excel reopen, pinned
+  `GOMAXPROCS=6` multi-trial benchmarks, and `FuzzFormulaEngine` hardening are
+  recorded in
+  [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md#gate-evidence-status).
+- Optional future work (policy or separate app track): OTel span export if the
+  dependency policy changes, UI/pivot/chart editing, and pivot refresh.
 
 See [Known limitations](docs/PROJECT_DOCUMENTATION.md#17-known-limitations) for details.
 

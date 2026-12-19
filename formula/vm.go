@@ -83,6 +83,7 @@ type VM struct {
 	names        NameResolver
 	tables       TableResolver
 	meta         MetaResolver
+	pivots       PivotResolver
 	slab         *storage.TransientSlab
 	nameStack    map[string]bool
 	nameDepth    int

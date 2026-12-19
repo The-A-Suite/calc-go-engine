@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	pathpkg "path"
 	"strconv"
@@ -21,6 +22,13 @@ type xmlWorkbook struct {
 	} `xml:"workbookPr"`
 	WorkbookProtection struct {
 		LockStructure string `xml:"lockStructure,attr"`
+		LockWindows   string `xml:"lockWindows,attr"`
+		LockRevision  string `xml:"lockRevision,attr"`
+		Password      string `xml:"workbookPassword,attr"`
+		AlgorithmName string `xml:"workbookAlgorithmName,attr"`
+		HashValue     string `xml:"workbookHashValue,attr"`
+		SaltValue     string `xml:"workbookSaltValue,attr"`
+		SpinCount     string `xml:"workbookSpinCount,attr"`
 	} `xml:"workbookProtection"`
 	Sheets struct {
 		Sheet []xmlSheetRef `xml:"sheet"`
@@ -34,6 +42,12 @@ type xmlWorkbook struct {
 		IterateDelta         string `xml:"iterateDelta,attr"`
 		PrecisionAsDisplayed string `xml:"precisionAsDisplayed,attr"`
 	} `xml:"calcPr"`
+	PivotCaches struct {
+		PivotCache []struct {
+			CacheID string `xml:"cacheId,attr"`
+			RID     string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
+		} `xml:"pivotCache"`
+	} `xml:"pivotCaches"`
 }
 
 type xmlDefinedName struct {
@@ -96,7 +110,45 @@ func (rt xmlRichText) richInner() []byte {
 }
 
 type xmlSheetProtection struct {
-	Sheet string `xml:"sheet,attr"`
+	Sheet               string `xml:"sheet,attr"`
+	Objects             string `xml:"objects,attr"`
+	Scenarios           string `xml:"scenarios,attr"`
+	FormatCells         string `xml:"formatCells,attr"`
+	FormatColumns       string `xml:"formatColumns,attr"`
+	FormatRows          string `xml:"formatRows,attr"`
+	InsertColumns       string `xml:"insertColumns,attr"`
+	InsertRows          string `xml:"insertRows,attr"`
+	InsertHyperlinks    string `xml:"insertHyperlinks,attr"`
+	DeleteColumns       string `xml:"deleteColumns,attr"`
+	DeleteRows          string `xml:"deleteRows,attr"`
+	SelectLockedCells   string `xml:"selectLockedCells,attr"`
+	SelectUnlockedCells string `xml:"selectUnlockedCells,attr"`
+	Sort                string `xml:"sort,attr"`
+	AutoFilter          string `xml:"autoFilter,attr"`
+	PivotTables         string `xml:"pivotTables,attr"`
+	Password            string `xml:"password,attr"`
+	AlgorithmName       string `xml:"algorithmName,attr"`
+	HashValue           string `xml:"hashValue,attr"`
+	SaltValue           string `xml:"saltValue,attr"`
+	SpinCount           string `xml:"spinCount,attr"`
+}
+
+type xmlScenarios struct {
+	Scenarios []xmlScenario `xml:"scenario"`
+}
+
+type xmlScenario struct {
+	Name       string          `xml:"name,attr"`
+	Comment    string          `xml:"comment,attr"`
+	User       string          `xml:"user,attr"`
+	Locked     string          `xml:"locked,attr"`
+	Hidden     string          `xml:"hidden,attr"`
+	InputCells []xmlInputCells `xml:"inputCells"`
+}
+
+type xmlInputCells struct {
+	R   string `xml:"r,attr"`
+	Val string `xml:"val,attr"`
 }
 
 type xmlTablePart struct {
@@ -303,6 +355,10 @@ type xmlFormula struct {
 	T    string `xml:"t,attr"`
 	Ref  string `xml:"ref,attr"`
 	SI   string `xml:"si,attr"`
+	Dt2D string `xml:"dt2D,attr"`
+	Dtr  string `xml:"dtr,attr"`
+	R1   string `xml:"r1,attr"`
+	R2   string `xml:"r2,attr"`
 }
 
 // Open reads an .xlsx file from disk.
@@ -495,6 +551,8 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 		}
 	}
 
+	loadWorkbookPivots(wb, files, wbDoc, relTarget, sheetPaths, chartSheetRelIDs)
+
 	extras := collectPackageExtras(zr, files, wbData, sheetPaths, sheetElements)
 	extras.SheetRootAttrs = sheetRootAttrs
 	extras.ChartSheetRelIDs = chartSheetRelIDs
@@ -519,8 +577,20 @@ func Read(r io.ReaderAt, size int64) (*engine.Workbook, error) {
 			Formula: strings.TrimSpace(decodeOOXMLText(n.Text)),
 		})
 	}
-	if v := strings.TrimSpace(wbDoc.WorkbookProtection.LockStructure); v == "1" || strings.EqualFold(v, "true") {
-		wb.SetWorkbookStructureProtected(true)
+	if hash := passwordHashFromXML(
+		wbDoc.WorkbookProtection.Password,
+		wbDoc.WorkbookProtection.AlgorithmName,
+		wbDoc.WorkbookProtection.HashValue,
+		wbDoc.WorkbookProtection.SaltValue,
+		wbDoc.WorkbookProtection.SpinCount,
+	); !hash.IsZero() {
+		wb.SetWorkbookStructureHash(hash)
+	}
+	lockStructure := parseXMLBool(wbDoc.WorkbookProtection.LockStructure)
+	lockWindows := parseXMLBool(wbDoc.WorkbookProtection.LockWindows)
+	lockRevision := parseXMLBool(wbDoc.WorkbookProtection.LockRevision)
+	if lockStructure || lockWindows || lockRevision {
+		wb.SetWorkbookProtectionOptions(lockStructure, lockWindows, lockRevision)
 	}
 	wb.SetUndoEnabled(true)
 	return wb, nil
@@ -540,6 +610,7 @@ type xmlContentTypes struct {
 var handledSheetChildNames = map[string]bool{
 	"sheetViews": true, "cols": true, "sheetData": true, "mergeCells": true,
 	"tableParts": true, "dimension": true, "sheetProtection": true,
+	"scenarios": true,
 }
 
 var handledWorkbookChildNames = map[string]bool{
@@ -740,6 +811,7 @@ func loadSheet(wb *engine.Workbook, sheet uint16, data []byte, shared, sharedRic
 	dynamicGhosts := make(map[cell.Coord]bool)
 	masters := make(map[string]sharedFormulaMaster)
 	var tableParts []xmlTablePart
+	var sheetScenarios xmlScenarios
 	freezeSet := false
 
 	// First streaming pass: collect sheet metadata, shared-formula masters,
@@ -783,6 +855,8 @@ func loadSheet(wb *engine.Workbook, sheet uint16, data []byte, shared, sharedRic
 			if v == "" || v == "1" || strings.EqualFold(v, "true") {
 				meta.Protected = true
 			}
+			meta.ProtectionHash = passwordHashFromXML(sp.Password, sp.AlgorithmName, sp.HashValue, sp.SaltValue, sp.SpinCount)
+			meta.ProtectionOptions = sheetProtectionOptionsFromXML(sp)
 		},
 		merge: func(mc xmlMergeCell) {
 			if m, ok := parseMergeRef(sheet, mc.Ref); ok {
@@ -791,6 +865,9 @@ func loadSheet(wb *engine.Workbook, sheet uint16, data []byte, shared, sharedRic
 		},
 		tablePart: func(tp xmlTablePart) {
 			tableParts = append(tableParts, tp)
+		},
+		scenarios: func(sc xmlScenarios) {
+			sheetScenarios = sc
 		},
 		cell: func(c xmlCell) {
 			if c.F == nil {
@@ -876,10 +953,120 @@ func loadSheet(wb *engine.Workbook, sheet uint16, data []byte, shared, sharedRic
 	if applyErr != nil {
 		return nil, applyErr
 	}
+	for _, sc := range sheetScenarios.Scenarios {
+		name := strings.TrimSpace(sc.Name)
+		if name == "" {
+			continue
+		}
+		var inputs []engine.ScenarioInput
+		for _, ic := range sc.InputCells {
+			coord, ok := cell.ParseA1(strings.TrimSpace(ic.R), sheet)
+			if !ok {
+				continue
+			}
+			inputs = append(inputs, engine.ScenarioInput{
+				Coord: coord,
+				Value: parseScenarioXMLValue(wb, ic.Val),
+			})
+		}
+		_ = wb.SetScenario(engine.Scenario{
+			Name:    name,
+			Inputs:  inputs,
+			Comment: sc.Comment,
+			User:    sc.User,
+			Locked:  parseXMLBool(sc.Locked),
+			Hidden:  parseXMLBool(sc.Hidden),
+		})
+	}
 	if err := wb.SetSheetMeta(sheet, meta); err != nil {
 		return nil, err
 	}
 	return tableParts, nil
+}
+
+// sheetProtectionOptionsFromXML returns nil when no permission attributes are
+// present; otherwise it fills omitted attributes with Excel's OOXML defaults.
+func sheetProtectionOptionsFromXML(sp xmlSheetProtection) *engine.SheetProtectionOptions {
+	raw := []string{
+		sp.Objects, sp.Scenarios, sp.FormatCells, sp.FormatColumns, sp.FormatRows,
+		sp.InsertColumns, sp.InsertRows, sp.InsertHyperlinks, sp.DeleteColumns,
+		sp.DeleteRows, sp.SelectLockedCells, sp.SelectUnlockedCells, sp.Sort,
+		sp.AutoFilter, sp.PivotTables,
+	}
+	present := false
+	for _, v := range raw {
+		if strings.TrimSpace(v) != "" {
+			present = true
+			break
+		}
+	}
+	if !present {
+		return nil
+	}
+	opts := engine.DefaultSheetProtectionOptions()
+	pick := func(raw string, def bool) bool {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			return def
+		}
+		return v == "1" || strings.EqualFold(v, "true")
+	}
+	opts.Objects = pick(sp.Objects, opts.Objects)
+	opts.Scenarios = pick(sp.Scenarios, opts.Scenarios)
+	opts.FormatCells = pick(sp.FormatCells, opts.FormatCells)
+	opts.FormatColumns = pick(sp.FormatColumns, opts.FormatColumns)
+	opts.FormatRows = pick(sp.FormatRows, opts.FormatRows)
+	opts.InsertColumns = pick(sp.InsertColumns, opts.InsertColumns)
+	opts.InsertRows = pick(sp.InsertRows, opts.InsertRows)
+	opts.InsertHyperlinks = pick(sp.InsertHyperlinks, opts.InsertHyperlinks)
+	opts.DeleteColumns = pick(sp.DeleteColumns, opts.DeleteColumns)
+	opts.DeleteRows = pick(sp.DeleteRows, opts.DeleteRows)
+	opts.SelectLockedCells = pick(sp.SelectLockedCells, opts.SelectLockedCells)
+	opts.SelectUnlockedCells = pick(sp.SelectUnlockedCells, opts.SelectUnlockedCells)
+	opts.Sort = pick(sp.Sort, opts.Sort)
+	opts.AutoFilter = pick(sp.AutoFilter, opts.AutoFilter)
+	opts.PivotTables = pick(sp.PivotTables, opts.PivotTables)
+	return &opts
+}
+
+// passwordHashFromXML builds a protection password hash from OOXML protection
+// attributes.
+func passwordHashFromXML(legacy, algorithm, hashValue, saltValue, spin string) engine.PasswordHash {
+	if strings.TrimSpace(legacy) == "" && strings.TrimSpace(hashValue) == "" {
+		return engine.PasswordHash{}
+	}
+	out := engine.PasswordHash{
+		Password:      strings.TrimSpace(legacy),
+		AlgorithmName: strings.TrimSpace(algorithm),
+		HashValue:     strings.TrimSpace(hashValue),
+		SaltValue:     strings.TrimSpace(saltValue),
+	}
+	if n, err := strconv.ParseUint(strings.TrimSpace(spin), 10, 32); err == nil {
+		out.SpinCount = uint32(n)
+	}
+	return out
+}
+
+// parseScenarioXMLValue converts the text stored in an OOXML scenario
+// inputCells val attribute back into a typed cell value.
+func parseScenarioXMLValue(wb *engine.Workbook, raw string) cell.CellValue {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return cell.NewEmpty()
+	}
+	if strings.EqualFold(trimmed, "TRUE") {
+		return cell.NewBool(true)
+	}
+	if strings.EqualFold(trimmed, "FALSE") {
+		return cell.NewBool(false)
+	}
+	if ec, ok := cell.ErrFromLiteral(trimmed); ok {
+		return cell.NewError(ec)
+	}
+	if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		return cell.NewNumber(f)
+	}
+	return cell.NewString(wb.Intern(raw))
 }
 
 // applySheetCell applies one streamed cell to the workbook.
@@ -899,6 +1086,9 @@ func applySheetCell(wb *engine.Workbook, sheet uint16, c xmlCell, shared, shared
 		_ = wb.SetCellStyle(coord, c.S)
 	}
 	if c.F != nil {
+		if strings.EqualFold(c.F.T, "dataTable") {
+			_ = applyDataTableCell(wb, sheet, coord, c.F)
+		}
 		text := ""
 		if strings.TrimSpace(c.F.Text) != "" {
 			text = decodeOOXMLText(c.F.Text)
@@ -951,6 +1141,55 @@ func applySheetCell(wb *engine.Workbook, sheet uint16, c xmlCell, shared, shared
 		}
 	}
 	return nil
+}
+
+// applyDataTableCell maps an OOXML <f t="dataTable"> cell onto an engine
+// what-if data table. The formula element lives on the body's top-left cell;
+// ref gives the body rectangle and r1/r2 identify the input cells.
+func applyDataTableCell(wb *engine.Workbook, sheet uint16, coord cell.Coord, f *xmlFormula) error {
+	if f == nil || strings.TrimSpace(f.Ref) == "" || strings.TrimSpace(f.R1) == "" {
+		return fmt.Errorf("xlsx: data table formula is missing ref or input cell")
+	}
+	body, ok := parseMergeRef(sheet, f.Ref)
+	if !ok || body.R1 != coord.Row() || body.C1 != coord.Col() {
+		return fmt.Errorf("xlsx: data table ref does not start at its formula cell")
+	}
+	in1, ok := cell.ParseA1(strings.TrimSpace(f.R1), sheet)
+	if !ok {
+		return fmt.Errorf("xlsx: invalid data table input cell %q", f.R1)
+	}
+	dt2D := parseXMLBool(f.Dt2D)
+	dtr := parseXMLBool(f.Dtr)
+	dt := engine.DataTable{
+		R1: body.R1, C1: body.C1,
+		R2: body.R2, C2: body.C2,
+	}
+	switch {
+	case dt2D:
+		if strings.TrimSpace(f.R2) == "" || body.R1 == 0 || body.C1 == 0 {
+			return fmt.Errorf("xlsx: 2D data table is missing geometry or second input cell")
+		}
+		in2, ok := cell.ParseA1(strings.TrimSpace(f.R2), sheet)
+		if !ok {
+			return fmt.Errorf("xlsx: invalid data table input cell %q", f.R2)
+		}
+		dt.Formula = cell.MakeCoord(sheet, body.R1-1, body.C1-1)
+		dt.RowInput, dt.HasRowInput = in1, true
+		dt.ColInput, dt.HasColInput = in2, true
+	case dtr:
+		if body.C1 == 0 {
+			return fmt.Errorf("xlsx: row-oriented data table has no corner formula cell")
+		}
+		dt.Formula = cell.MakeCoord(sheet, body.R1, body.C1-1)
+		dt.RowInput, dt.HasRowInput = in1, true
+	default:
+		if body.R1 == 0 {
+			return fmt.Errorf("xlsx: column-oriented data table has no corner formula cell")
+		}
+		dt.Formula = cell.MakeCoord(sheet, body.R1-1, body.C1)
+		dt.ColInput, dt.HasColInput = in1, true
+	}
+	return wb.SetDataTable(dt)
 }
 
 // richTextForCell returns the preserved rich-text run XML for a shared-string

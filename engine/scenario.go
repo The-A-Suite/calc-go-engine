@@ -16,10 +16,16 @@ type ScenarioInput struct {
 }
 
 // Scenario is a named set of input-cell assignments used for sensitivity
-// analysis without permanently mutating the workbook.
+// analysis without permanently mutating the workbook. Comment, User, Locked,
+// and Hidden mirror the OOXML scenario attributes so scenario metadata
+// round-trips through .xlsx and .calcbin.
 type Scenario struct {
-	Name   string
-	Inputs []ScenarioInput
+	Name    string
+	Inputs  []ScenarioInput
+	Comment string
+	User    string
+	Locked  bool
+	Hidden  bool
 }
 
 func (s Scenario) clone() Scenario {
@@ -107,6 +113,10 @@ func (wb *Workbook) Scenario(name string) (Scenario, bool) {
 func (wb *Workbook) Scenarios() []Scenario {
 	wb.mu.Lock()
 	defer wb.mu.Unlock()
+	return wb.scenariosListLocked()
+}
+
+func (wb *Workbook) scenariosListLocked() []Scenario {
 	out := make([]Scenario, 0, len(wb.scenarios))
 	for _, s := range wb.scenarios {
 		out = append(out, s.clone())

@@ -164,7 +164,7 @@ func TestIncrementalDefinedNameAndFormulaRewire(t *testing.T) {
 	wantNumber(t, wb, at(0, 2), 10)
 }
 
-func TestVolatileAndDynamicFormulasForceFullRecalc(t *testing.T) {
+func TestVolatileAndDynamicFormulasIncremental(t *testing.T) {
 	wb := New()
 	wb.SetClock(func() time.Time { return time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC) })
 	mustSetValue(t, wb, at(0, 0), cell.NewNumber(1))
@@ -178,19 +178,21 @@ func TestVolatileAndDynamicFormulasForceFullRecalc(t *testing.T) {
 		t.Fatalf("volatile initial stats = %+v", st)
 	}
 	mustSetValue(t, wb, at(0, 0), cell.NewNumber(2))
-	if p := wb.Stats().PendingDirtyCount; p != 3 {
-		t.Fatalf("volatile PendingDirtyCount = %d, want 3", p)
+	// Incremental closure includes the edited cell's reader plus the volatile
+	// NOW() cell; the unrelated constant formula D1 stays clean.
+	if p := wb.Stats().PendingDirtyCount; p != 2 {
+		t.Fatalf("volatile PendingDirtyCount = %d, want 2", p)
 	}
 	patch, err := wb.Calculate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if patch.DirtyCount != 3 || patch.EvalCount != 3 {
+	if patch.DirtyCount != 2 || patch.EvalCount != 2 {
 		t.Fatalf("volatile patch metadata = %+v", patch)
 	}
 	wantNumber(t, wb, at(0, 1), 3)
 
-	// OFFSET is dynamic/volatile and therefore also full-recacl only.
+	// OFFSET is dynamic/volatile and is also scheduled incrementally.
 	wb2 := New()
 	mustSetValue(t, wb2, at(0, 0), cell.NewNumber(1))
 	mustSetValue(t, wb2, at(1, 0), cell.NewNumber(2))

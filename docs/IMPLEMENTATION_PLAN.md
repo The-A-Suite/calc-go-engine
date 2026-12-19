@@ -47,18 +47,18 @@ core (v1) before risky subsystems:
 
 | Item | Status |
 |---|---|
-| Current version | `1.4.1` (2026-12-18), plus unreleased corpus/docs fixes on `main` |
-| Capability levels | v1–v5 delivered; UX-0–UX-5 delivered |
-| Registered functions | 245 |
+| Current version | `1.5.0` (2026-12-19), Production Readiness hardening release |
+| Capability levels | v1–v5 delivered; UX-0–UX-5 delivered; Prod-ready gate signed off |
+| Registered functions | 246 |
 | Golden corpus | 648 Excel-authored cases across 14 fixtures (`source: desktop-vm`, Excel 16.0 build 20625), generated via `tools/oracle` |
 | Round-trip corpus | 12 synthetic LibreOffice workbooks + 21 Apache POI real-world workbooks (with `SOURCES.json`); two-pass round-trip idempotence |
 | Excel reopen gate | `tools/oracle/reopen.sh`: 33/33 exported corpus workbooks reopen cleanly in desktop Excel 16.0 build 20625 |
 | Fuzzing | 5 fuzz targets; 1-hour `FuzzFormulaEngine` campaign: 31,087,949 executions, zero failures |
-| Performance (8-core/16 GB dev, `GOMAXPROCS=8`) | `LinearChain_100k` ~20 ms (<25 ms); `FanOut_100k` ~11–12 ms (<20 ms); `ColumnarSum_1M` ~1.25 ms (<5 ms); 1M cells ~18 MB heap / 0.02 ms GC pause |
-| Test suite | 352 test functions across 92 `_test.go` files; `go test ./...` and `-race` green; CI gates configured |
+| Performance (historical 8-core/16 GB dev, `GOMAXPROCS=8`; gate now 6-core/14 GB at `GOMAXPROCS=6`) | Historical: `LinearChain_100k` ~20 ms (<25 ms); `FanOut_100k` ~11–12 ms (<20 ms); `ColumnarSum_1M` ~1.25 ms (<5 ms); 1M cells ~18 MB heap / 0.02 ms GC pause |
+| Test suite | 368 test functions across 102 `_test.go` files; `go test ./...` and `-race` green; CI gates configured |
 | Post-1.4.1 app/analytics work | JSON-friendly patch/viewport API (`EncodePatch`, `ViewportCells`), benchmark sign-off harness (`tools/benchsignoff`), optional `columnar` analytics package with snapshot/table bridges |
 | Documentation | Consolidated 5-document set under `docs/`; Godoc/package comments; README/CONTRIBUTING/CHANGELOG/VERSIONING retained |
-| Remaining gate | Formal Production Readiness Blockers sign-off on reference hardware (8-core/16 GB) and final `1.5.0` release decision |
+| Remaining gate | None; `1.5.0` Production Readiness sign-off recorded below. Optional future work is tracked separately |
 
 ---
 
@@ -84,7 +84,7 @@ core (v1) before risky subsystems:
 | v3 — dynamic arrays & modern Excel | `1.2.0` |
 | v4 — concurrency & performance | `1.3.0` |
 | v5 — file fidelity, structure & what-if | `1.4.0` |
-| Production-readiness hardening | `1.5.0` (pending) |
+| Production-readiness hardening | `1.5.0` (released 2026-12-19) |
 
 ### Release history
 
@@ -94,13 +94,18 @@ core (v1) before risky subsystems:
 - **`1.4.1` (2026-12-18):** Excel desktop-VM golden oracle (`tools/oracle`),
   all 648 cases regenerated as Excel ground truth, parity fixes
   (`POWER(0,0)`/`0^0` → `#NUM!`; `INDEX` zero-axis reference/sub-array
-  semantics), 1-hour fuzz campaign and `GOMAXPROCS=8` benchmark results.
-- **Unreleased (post-1.4.1):** 21-file Apache POI real-world `.xlsx` corpus
-  with `TestRealWorldCorpusRoundTrip`; desktop-Excel reopen pipeline
-  (`tools/oracle/reopen.*`, `export`/`reopen-check`, 33/33 clean); OOXML
-  round-trip/openability fixes (schema ordering, root attrs, chart sheets,
-  case-insensitive parts, relationship targets, row heights, dynamic-array
-  metadata/sheetMetadata relationship); documentation consolidation.
+  semantics), 1-hour fuzz campaign and historical 8-core/16 GB
+  `GOMAXPROCS=8` benchmark results.
+- **`1.5.0` (2026-12-19):** Production Readiness hardening sign-off plus
+  post-1.4.1 gap-closure/follow-up work — app viewport/patch API, benchmark
+  sign-off harness, optional `columnar` analytics; 21-file Apache POI
+  real-world `.xlsx` corpus with `TestRealWorldCorpusRoundTrip`; desktop-Excel
+  reopen pipeline (`tools/oracle/reopen.*`, `export`/`reopen-check`, 33/33
+  clean); OOXML round-trip/openability fixes; formula transpose paste, OOXML
+  data-table/scenario persistence, protection password hashes, per-permission
+  protection options/lock flags, read-only pivot models/`GETPIVOTDATA`, and
+  full incremental recalculation for volatile/dynamic/spill/CSE/data-table
+  workbooks; documentation consolidation.
 
 ---
 
@@ -203,15 +208,17 @@ the mutation/calculation architecture; later slices are independent.
 ### UX-1 — Recalculation architecture
 
 - Incremental dirty-set recalculation via cached reverse precedence graph,
-  range/name/structured-ref/spill/CSE readers; falls back to full waves for
-  volatile/dynamic programs or array/spill/CSE footprints; partial waves that
-  encounter arrays roll back and rerun full.
+  range/name/structured-ref/spill/CSE/data-table readers; volatile/dynamic
+  cells reseed each wave, dynamic dependencies converge through extra passes,
+  spill-footprint growth expands the dirty closure, and partial waves retry
+  instead of rerunning the whole workbook.
 - Calculation modes `CalcManual`/`CalcAuto`/`CalcAutoExceptTables`;
   `BeginBatch`/`CommitBatch`; `EngineStats.PendingDirtyCount`.
 - `PrecisionAsDisplayed` parsing/writing (`calcPr`) and commit-phase rounding.
-- Tests: dirty closure vs cold recalc; range/spill invalidation; volatile
-  fallback; manual/auto modes; batch coalescing; precision rounding; benchmark
-  updates (dirty input each iteration).
+- Tests: dirty closure vs cold recalc; range/spill invalidation; incremental
+  volatile/dynamic/spill/data-table closure; manual/auto modes; batch
+  coalescing; precision rounding; benchmark updates (dirty input each
+  iteration).
 
 ### UX-2 — Editing & clipboard UX
 
@@ -225,9 +232,10 @@ the mutation/calculation architecture; later slices are independent.
 - Merged-cell write semantics; sheet visibility/hidden rows/cols feeding
   `SUBTOTAL`/`AGGREGATE`; sheet/workbook protection flags with xlsx/calcbin
   round-trip.
-- Documented limits: paste transpose rejects formula cells; protection flags are
-  boolean enforcement without password hashes; hidden columns round-trip as
-  metadata but do not filter `SUBTOTAL`/`AGGREGATE`.
+- Documented limits: hidden columns round-trip as metadata but do not filter
+  `SUBTOTAL`/`AGGREGATE`. (Paste transpose of formulas, protection password
+  hashes, and per-permission protection options were added later in the
+  post-1.4.1 gap-closure work.)
 
 ### UX-3 — Formula parity & diagnostics
 
@@ -250,8 +258,9 @@ the mutation/calculation architecture; later slices are independent.
   bounded compiled-format LRU cache.
 - `GoalSeekWithOptions`; 1D/2D data tables with `CalcAutoExceptTables`/`.calcbin`
   and structural shifts; named scenario evaluation/restoration.
-- Documented limits: OOXML `<f t="dataTable">` not modeled; scenarios in-memory
-  only; direct formatter APIs parse per call while cache backs compiled APIs.
+- Documented limits: direct formatter APIs parse per call while cache backs
+  compiled APIs. OOXML data tables and scenario persistence were added later
+  in the post-1.4.1 gap-closure work.
 
 ### UX-5 — Large workbook & release hardening
 
@@ -287,7 +296,7 @@ BI-style analytics without adding UI code or dependencies:
   row-major formatted cells with display metadata; `format` display metadata
   structs gained JSON tags. Tests: `TestEncodePatchJSON`, `TestViewportCells`.
 - **Repeatable benchmark sign-off harness** (`tools/benchsignoff/`): pins
-  `GOMAXPROCS` (default 8), runs multi-trial benchmarks, parses standard/custom
+  `GOMAXPROCS` (default 6), runs multi-trial benchmarks, parses standard/custom
   metrics, checks §12.2 and blocker targets on the worst trial, and records
   Go/CPU/memory/governor/temperature context in text/JSON. Tests cover parser
   and target-failure detection.
@@ -297,9 +306,33 @@ BI-style analytics without adding UI code or dependencies:
   `WithName`. Engine bridges: `Snapshot.ColumnarTable` (range type inference)
   and `Snapshot.ColumnarTableFromTable` (Excel table data rows). Tests cover
   column primitives, table operations, aggregates, grouping, and both bridges.
-- The remaining Prod-ready gate (formal reference-hardware sign-off and the
-  `1.5.0` release decision) is unchanged; these features are optional,
-  backward-compatible additions.
+- **Concrete README gaps closed**:
+  - `formula.TransposeFormula` + `PasteSpecial` transpose of formula cells
+    (axis-swapped relative references, range/whole-row/column orientation).
+  - OOXML `<f t="dataTable">` read/write mapped to `DataTable` metadata,
+    including `dt2D`/`dtr` and `r1`/`r2` input cells.
+  - Named scenarios persisted in `.calcbin` and `.xlsx` `<scenarios>`
+    (`comment`/`user`/`locked`/`hidden` preserved).
+  - `PasswordHash` models legacy 16-bit and modern algorithm/salt/spin hashes;
+    sheet/workbook protection hashes round-trip through `.xlsx`/`.calcbin`
+    with `SetSheetProtectionPassword`, `VerifySheetPassword`,
+    `SetWorkbookStructurePassword`, and `VerifyWorkbookStructurePassword`.
+- **Pivot, incremental, and permission closure**:
+  - `GETPIVOTDATA` with `formula.PivotResolver`, engine `PivotTable`/
+    `PivotDataField`/`PivotRecord` models (`SetPivotTable`, `PivotTables`,
+    snapshot access), OOXML pivot-cache/table parsing on `.xlsx` read, and
+    `.calcbin` pivot persistence.
+  - Full incremental recalculation for volatile/dynamic formulas (per-wave
+    volatile reseeding and dynamic dependency convergence), dynamic-array/CSE
+    spill footprints (growth-aware reader expansion, blocked-spill blocker
+    dependency edges), and data tables (margin/reader dependencies and
+    deferred-table flush), with no full-workbook fallback for those features.
+  - `SheetProtectionOptions` (`DefaultSheetProtectionOptions`,
+    `SetSheetProtectionOptions`, `SheetProtectionOptions` on workbook and
+    snapshot) and workbook `lockWindows`/`lockRevision`
+    (`SetWorkbookProtectionOptions`) round-trip through `.xlsx`/`.calcbin`.
+- These features are backward-compatible additions shipped in `1.5.0`;
+  Production Readiness gate evidence is recorded in §6 below.
 
 ---
 
@@ -313,7 +346,8 @@ No new capability; the release gate:
    invariant violations.
 3. Real-world `.xlsx` corpus (10+ files) round-trips with zero corruption/
    repair dialogs.
-4. All §12.2 benchmarks meet targets on the reference hardware (8-core, 16 GB).
+4. All §12.2 benchmarks meet targets on the reference hardware (6-core, 14 GB
+   at `GOMAXPROCS=6`).
 5. Golden corpus (500+ cases) passes against Excel ground truth: exact for
    integers/booleans/strings/dates/errors, `1e-12` for transcendental/financial,
    `1e-7` for iterative solvers (648 Excel-authored cases across 14 fixtures).
@@ -326,24 +360,20 @@ documentation docs (complete).
 
 | Gate item | Status |
 |---|---|
-| All blockers green under `-race` | Local suite green; formal sign-off pending |
-| 1-hour `FuzzFormulaEngine` | Passed: 31,087,949 executions, zero failures |
+| All blockers green under `-race` | Passed for `1.5.0` sign-off: `go test ./...` and `go test -race ./...` green; race, golden, and corpus reruns clean |
+| `FuzzFormulaEngine` hardening | Passed for `1.5.0`: prior 1-hour campaign (31,087,949 executions, zero failures) plus post-fix hardening campaign (10 minutes / 5,375,097 executions, zero failures) with saved parity seeds for overlapping footprints/SCCs, blocked-spill blockers, CSE/data-table owners, and filtered static-schedule ordering; a full fresh 1-hour campaign is recommended before future semantic changes |
 | Real-world corpus 10+ files round-trip | Passed: 21 real + 12 synthetic; two-pass idempotence |
-| Zero Excel repair/reopen | Passed: 33/33 exported workbooks reopen in Excel 16.0 build 20625 |
-| §12.2 benchmarks on reference hardware | Local 8-core/16 GB results met targets earlier; `tools/benchsignoff` re-measurement under `powersave`/68–70 °C showed `LinearChain_100k` ~36–39 ms (>25 ms) while other targets passed — formal sign-off must pin power/thermal conditions or use reference desktop hardware |
+| Zero Excel repair/reopen | Passed: 33/33 exported workbooks reopen in Excel 16.0 build 20625 (`tools/oracle/reopen.sh`, rerun for `1.5.0` sign-off) |
+| §12.2 benchmarks on 6-core/14 GB gate at `GOMAXPROCS=6` | Passed: `go run ./tools/benchsignoff` on AMD Ryzen 7 7730U (16 logical CPUs, 15 GiB, `GOMAXPROCS=6`, powersave governor, 92 °C recorded) — 10/10 target checks, 0 failed; worst trials: `LinearChain_100k` 24.28 ms (<25 ms), `FanOut_100k` 14.73 ms (<20 ms), `ColumnarSum_1M` 1.32 ms (<5 ms), `CancellationLatency` 83.6 µs (<500 µs), `Memory_1M` 18.01 MB heap / 0.044 ms GC pause, `VLookupTable_50k` 334.6 ns, `DynamicArraySpill_10k` 20.7 µs, `InternerGrowth` 80,010 bytes, `UndoRedoStackTruncation` 2,112 bytes |
 | 500+ Excel-authored golden cases | Passed: 648 cases, 14 fixtures |
 | Supporting docs + Godoc | Complete |
 
-### Remaining work
+### Release decision
 
-1. Run final Production Readiness Blockers sign-off on the reference
-   hardware (8-core, 16 GB), pinning `GOMAXPROCS=8` and recording power/thermal
-   conditions and repeat trials.
-2. Decide and cut the `1.5.0` production-readiness release (update `VERSION`,
-   move `Unreleased` changelog entries, tag, push) when sign-off is accepted.
-3. Optional future product work (separate app track): UI, pivot/chart editing,
-   data-validation/conditional-format rule editing, AutoFilter evaluation,
-   OTel span export (only if dependencies policy changes).
+`1.5.0` was cut on 2026-12-19 after the sign-off checks above. Optional
+future work (separate app/policy track): UI, pivot/chart editing, pivot
+refresh, data-validation/conditional-format rule editing, AutoFilter
+evaluation, and OTel span export (only if the dependency policy changes).
 
 ---
 

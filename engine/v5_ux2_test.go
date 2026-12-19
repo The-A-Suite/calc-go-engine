@@ -105,9 +105,17 @@ func TestPasteSpecialOptions(t *testing.T) {
 	if v := wb.Get(at(1, 7)); v.Type != cell.TypeEmpty {
 		t.Fatalf("H2 = %+v, want empty", v)
 	}
-	if err := wb.PasteSpecial(0, 0, 0, 1, 0, at(0, 14), PasteOptions{Formulas: true, Transpose: true}); err == nil {
-		t.Fatal("expected transpose with formulas to fail")
+	if err := wb.PasteSpecial(0, 0, 0, 1, 0, at(0, 14), PasteOptions{Formulas: true, Transpose: true}); err != nil {
+		t.Fatalf("transpose formulas: %v", err)
 	}
+	if txt, ok := wb.FormulaText(at(0, 15)); !ok || txt != "=O1*3" {
+		t.Fatalf("transposed P1 formula = %q ok=%v, want =O1*3", txt, ok)
+	}
+	// Formulas-only does not copy the source constant A1, so O1 is empty.
+	if v := wb.Get(at(0, 14)); v.Type != cell.TypeEmpty {
+		t.Fatalf("O1 = %+v, want empty", v)
+	}
+	wantNumber(t, wb, at(0, 15), 0)
 
 	// Skip blanks preserves destination cells where the source is blank.
 	mustSetValue(t, wb, at(0, 10), cell.NewString(wb.Intern("x"))) // K1

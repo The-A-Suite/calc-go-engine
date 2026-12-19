@@ -203,138 +203,158 @@ func (wb *Workbook) calculateLockedOpts(ctx context.Context, skipTables bool) (P
 	if wb.in.NeedsSweep() {
 		wb.sweepInternerLocked(wb.epoch)
 	}
+	if !skipTables && wb.tablesDirty {
+		wb.tablesDirty = false
+		wb.markAllDirtyLocked()
+	}
 	var patch Patch
 	var nodes []cell.Coord
 	var staticAdj map[cell.Coord][]cell.Coord
 	var schedule []passTask
+	var partialRank map[cell.Coord]int
 	var partialComps [][]cell.Coord
+	var ws waveState
+	var acct *calcAccounting
+	var mainVM *formula.VM
 	partial := false
+	passes := 0
+	var waveNow time.Time
+	waveNowReady := false
 
-	if wb.shouldFullRecalcLocked() {
-		var err error
-		nodes, staticAdj, err = wb.ensureFullGraphLocked()
-		if err != nil {
-			return patch, err
-		}
-		schedule = wb.staticSchedule
-	} else {
-		closure := wb.dirtyClosureLocked()
-		if closure.count > 0 {
-			if closure.count == len(wb.formulas) {
-				// Every formula is dirty: reuse the full cached graph/schedule.
-				var err error
-				nodes, staticAdj, err = wb.ensureFullGraphLocked()
-				if err != nil {
-					return patch, err
-				}
-				schedule = wb.staticSchedule
-			} else {
-				partial = true
-				nodes = closure.nodes()
-				sort.Slice(nodes, func(i, j int) bool { return nodes[i] < nodes[j] })
-				if _, _, err := wb.ensureFullGraphLocked(); err != nil {
-					return patch, err
-				}
-				// Restrict the static precedence graph to the dirty closure:
-				// clean formula precedents already hold correct values and
-				// impose no ordering constraint inside the partial wave.
-				staticAdj = make(map[cell.Coord][]cell.Coord, len(nodes))
-				for _, c := range nodes {
-					prec := wb.staticAdjCache[c]
-					if len(prec) == 0 {
-						continue
+	// A partial wave can change spill/array footprints and thereby make new
+	// formula readers dirty. Retry the partial wave with those readers added
+	// instead of falling back to a full workbook recalculation.
+	for attempt := 0; ; attempt++ {
+		nodes = nil
+		staticAdj = nil
+		schedule = nil
+		partialRank = nil
+		partialComps = nil
+		partial = false
+
+		if wb.shouldFullRecalcLocked() {
+			var err error
+			nodes, staticAdj, err = wb.ensureFullGraphLocked()
+			if err != nil {
+				return patch, err
+			}
+			schedule = wb.staticSchedule
+		} else {
+			closure := wb.dirtyClosureLocked()
+			if closure.count > 0 {
+				if closure.count == len(wb.formulas) {
+					// Every formula is dirty: reuse the full cached graph/schedule.
+					var err error
+					nodes, staticAdj, err = wb.ensureFullGraphLocked()
+					if err != nil {
+						return patch, err
 					}
-					for _, dep := range prec {
-						if id, ok := closure.idx.formulaID[dep]; !ok || closure.idx.stamps[id] != closure.gen {
+					schedule = wb.staticSchedule
+				} else {
+					partial = true
+					nodes = closure.nodes()
+					sort.Slice(nodes, func(i, j int) bool { return nodes[i] < nodes[j] })
+					if _, _, err := wb.ensureFullGraphLocked(); err != nil {
+						return patch, err
+					}
+					// Restrict the static precedence graph to the dirty closure:
+					// clean formula precedents already hold correct values and
+					// impose no ordering constraint inside the partial wave.
+					staticAdj = make(map[cell.Coord][]cell.Coord, len(nodes))
+					for _, c := range nodes {
+						prec := wb.staticAdjCache[c]
+						if len(prec) == 0 {
 							continue
 						}
-						staticAdj[c] = append(staticAdj[c], dep)
+						for _, dep := range prec {
+							if id, ok := closure.idx.formulaID[dep]; !ok || closure.idx.stamps[id] != closure.gen {
+								continue
+							}
+							staticAdj[c] = append(staticAdj[c], dep)
+						}
 					}
-				}
-				partialComps = stronglyConnected(nodes, staticAdj)
-				var err error
-				schedule, err = buildPassTasks(nodes, staticAdj, partialComps)
-				if err != nil {
-					return patch, err
-				}
-				if err := wb.fillScheduleProgramsLocked(schedule); err != nil {
-					return patch, err
+					partialComps = stronglyConnected(nodes, staticAdj)
+					// Evaluate the dirty subset in the same task order as the
+					// full static schedule so side-effecting overlapping
+					// footprints keep cold-recalculation parity.
+					nodeSet := make(map[cell.Coord]struct{}, len(nodes))
+					for _, c := range nodes {
+						nodeSet[c] = struct{}{}
+					}
+					schedule = filterPassTasks(wb.staticSchedule, nodeSet)
+					partialRank = partialScheduleRank(wb.staticSchedule)
 				}
 			}
 		}
-	}
-	if len(nodes) == 0 {
-		wb.clearDirtyLocked()
-		wb.finishCalcStatsLocked(newCalcAccounting(), nodes, 0, time.Since(startTime), false)
-		patch.SchemaVersion = statsSchemaVersion
-		patch.Epoch = wb.epoch
-		patch.DurationNs = time.Since(startTime).Nanoseconds()
-		return patch, nil
-	}
-	if len(wb.segDirtyCols) > 0 {
-		wb.promoteDirtyColumnsLocked()
-	}
-	if len(wb.formulas) > 0 {
-		wb.promoteReferencedColumnsLocked()
-	}
-	ws := wb.captureWaveStateLocked(nodes)
-	var waveNow time.Time
-	if wb.clock != nil {
-		waveNow = wb.clock()
-	}
-	mainVM := wb.newCalcVM(ctx, waveNow)
-	mainVM.EnableLocalInterning()
-	acct := newCalcAccounting()
-	if partial {
-		for _, comp := range partialComps {
-			acct.noteSCC(len(comp))
+		if len(nodes) == 0 {
+			wb.clearDirtyLocked()
+			wb.finishCalcStatsLocked(newCalcAccounting(), nodes, 0, time.Since(startTime), false)
+			patch.SchemaVersion = statsSchemaVersion
+			patch.Epoch = wb.epoch
+			patch.DurationNs = time.Since(startTime).Nanoseconds()
+			return patch, nil
 		}
-	} else if wb.staticMaxSCC > 0 {
-		acct.noteSCC(wb.staticMaxSCC)
-	}
-	passes := 0
-
-	// Dynamic references (OFFSET/INDIRECT) and dynamic array spill footprints
-	// are discovered while evaluating. Repeat passes with the accumulated
-	// dynamic edges until values and dependencies stabilize; static-only
-	// workbooks complete in one pass.
-	dynamicAdj := make(map[cell.Coord][]cell.Coord)
-	maxPasses := len(nodes)*2 + 4
-	if maxPasses < 8 {
-		maxPasses = 8
-	}
-	for pass := 0; pass < maxPasses; pass++ {
-		passes++
-		if err := ctx.Err(); err != nil {
-			wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), true)
-			wb.rollbackWaveStateLocked(ws)
-			return Patch{}, err
+		if len(wb.segDirtyCols) > 0 {
+			wb.promoteDirtyColumnsLocked()
 		}
-		adj := staticAdj
-		comps := partialComps
-		if len(dynamicAdj) > 0 || (comps == nil && schedule == nil) {
-			adj = mergeAdjacency(staticAdj, dynamicAdj, nodes)
-			comps = stronglyConnected(nodes, adj)
-			for _, comp := range comps {
+		if len(wb.formulas) > 0 {
+			wb.promoteReferencedColumnsLocked()
+		}
+		ws = wb.captureWaveStateLocked(nodes)
+		if !waveNowReady {
+			if wb.clock != nil {
+				waveNow = wb.clock()
+			}
+			waveNowReady = true
+		}
+		mainVM = wb.newCalcVM(ctx, waveNow)
+		mainVM.EnableLocalInterning()
+		acct = newCalcAccounting()
+		if partial {
+			for _, comp := range partialComps {
 				acct.noteSCC(len(comp))
 			}
+		} else if wb.staticMaxSCC > 0 {
+			acct.noteSCC(wb.staticMaxSCC)
 		}
-		passBefore := ws.initial
-		if pass > 0 {
-			passBefore = wb.passCellsLocked(nodes)
+		passes = 0
+		nodeSet := make(map[cell.Coord]struct{}, len(nodes))
+		for _, c := range nodes {
+			nodeSet[c] = struct{}{}
 		}
-		nextDynamic := make(map[cell.Coord][]cell.Coord)
 
-		if err := wb.runPassLocked(ctx, nodes, adj, comps, schedule, dynamicAdj, nextDynamic, mainVM, waveNow, acct); err != nil {
-			wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), ctx.Err() != nil)
-			wb.rollbackWaveStateLocked(ws)
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return Patch{}, ctxErr
-			}
-			return Patch{}, err
+		// Dynamic references (OFFSET/INDIRECT) and dynamic array spill
+		// footprints are discovered while evaluating. Repeat passes with the
+		// accumulated dynamic edges until values and dependencies stabilize;
+		// static-only workbooks complete in one pass.
+		dynamicAdj := make(map[cell.Coord][]cell.Coord)
+		maxPasses := len(nodes)*2 + 4
+		if maxPasses < 8 {
+			maxPasses = 8
 		}
-		if !skipTables && len(wb.dataTables) > 0 {
-			if err := wb.computeDataTablesLocked(ctx, waveNow); err != nil {
+		for pass := 0; pass < maxPasses; pass++ {
+			passes++
+			if err := ctx.Err(); err != nil {
+				wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), true)
+				wb.rollbackWaveStateLocked(ws)
+				return Patch{}, err
+			}
+			adj := staticAdj
+			comps := partialComps
+			if len(dynamicAdj) > 0 || (comps == nil && schedule == nil) {
+				adj = mergeAdjacency(staticAdj, dynamicAdj, nodes)
+				comps = stronglyConnected(nodes, adj)
+				for _, comp := range comps {
+					acct.noteSCC(len(comp))
+				}
+			}
+			passBefore := ws.initial
+			if pass > 0 {
+				passBefore = wb.passCellsLocked(nodes)
+			}
+			nextDynamic := make(map[cell.Coord][]cell.Coord)
+
+			if err := wb.runPassLocked(ctx, nodes, adj, comps, schedule, partialRank, dynamicAdj, nextDynamic, mainVM, waveNow, acct); err != nil {
 				wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), ctx.Err() != nil)
 				wb.rollbackWaveStateLocked(ws)
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -342,51 +362,83 @@ func (wb *Workbook) calculateLockedOpts(ctx context.Context, skipTables bool) (P
 				}
 				return Patch{}, err
 			}
-			for formulaCoord, dt := range wb.dataTables {
-				for _, dep := range wb.spillDependentsLocked(formulaCoord, dt.bodyRect(), nodes) {
-					addDynamicDep(nextDynamic, dep, formulaCoord)
+			if !skipTables && len(wb.dataTables) > 0 {
+				if err := wb.computeDataTablesLocked(ctx, waveNow); err != nil {
+					wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), ctx.Err() != nil)
+					wb.rollbackWaveStateLocked(ws)
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						return Patch{}, ctxErr
+					}
+					return Patch{}, err
+				}
+				for formulaCoord, dt := range wb.dataTables {
+					if _, inNodes := nodeSet[formulaCoord]; !inNodes {
+						continue
+					}
+					for _, dep := range wb.spillDependentsLocked(formulaCoord, dt.bodyRect(), nodes) {
+						addDynamicDep(nextDynamic, dep, formulaCoord)
+					}
 				}
 			}
-		}
 
-		// Formula cells that read a spill or CSE footprint depend on its anchor
-		// so later passes order them after the anchor.
-		for anchor, rec := range wb.spills {
-			for _, dep := range wb.spillDependentsLocked(anchor, rec.rect, nodes) {
-				addDynamicDep(nextDynamic, dep, anchor)
+			// Formula cells that read a spill or CSE footprint depend on its
+			// anchor so later passes order them after the anchor.
+			for anchor, rec := range wb.spills {
+				if _, inNodes := nodeSet[anchor]; !inNodes {
+					continue
+				}
+				for _, dep := range wb.spillDependentsLocked(anchor, rec.rect, nodes) {
+					addDynamicDep(nextDynamic, dep, anchor)
+				}
+			}
+			for anchor, rect := range wb.arrayRects {
+				if _, inNodes := nodeSet[anchor]; !inNodes {
+					continue
+				}
+				for _, dep := range wb.spillDependentsLocked(anchor, rect, nodes) {
+					addDynamicDep(nextDynamic, dep, anchor)
+				}
+			}
+
+			if len(nextDynamic) == 0 {
+				break
+			}
+			depsChanged := !dynamicAdjEqual(dynamicAdj, nextDynamic)
+			changed := false
+			if !depsChanged {
+				changed = wb.passChangedLocked(passBefore)
+			}
+			dynamicAdj = nextDynamic
+			if !changed && !depsChanged {
+				break
 			}
 		}
-		for anchor, rect := range wb.arrayRects {
-			for _, dep := range wb.spillDependentsLocked(anchor, rect, nodes) {
-				addDynamicDep(nextDynamic, dep, anchor)
+		if err := ctx.Err(); err != nil {
+			wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), true)
+			wb.rollbackWaveStateLocked(ws)
+			return Patch{}, err
+		}
+		if partial {
+			extra := wb.spillExpansionReadersLocked(ws, nodes)
+			if len(extra) > 0 {
+				wb.rollbackWaveStateLocked(ws)
+				if attempt >= 8 {
+					wb.markAllDirtyLocked()
+					continue
+				}
+				for _, r := range extra {
+					wb.markFormulaDirtyLocked(r)
+				}
+				continue
 			}
 		}
-
-		if len(nextDynamic) == 0 {
-			break
-		}
-		depsChanged := !dynamicAdjEqual(dynamicAdj, nextDynamic)
-		changed := false
-		if !depsChanged {
-			changed = wb.passChangedLocked(passBefore)
-		}
-		dynamicAdj = nextDynamic
-		if !changed && !depsChanged {
-			break
-		}
+		break
 	}
-	if err := ctx.Err(); err != nil {
-		wb.finishCalcStatsLocked(acct, nodes, passes, time.Since(startTime), true)
-		wb.rollbackWaveStateLocked(ws)
-		return Patch{}, err
+	if skipTables && len(wb.dataTables) > 0 {
+		wb.tablesDirty = true
 	}
-	if partial && (wb.arraySeen || len(wb.spills) > 0 || len(wb.arrayRects) > 0) {
-		// A dirty formula started producing an array/spill footprint. Undo the
-		// partial wave and rerun the full graph so spill ghosts and dynamic
-		// ordering are discovered consistently.
-		wb.rollbackWaveStateLocked(ws)
-		wb.markAllDirtyLocked()
-		return wb.calculateLockedOpts(ctx, skipTables)
+	if wb.footprintMetadataChangedLocked(ws) {
+		wb.depIndex = nil
 	}
 	wb.clearDirtyLocked()
 	wb.promoteAfterWaveLocked()
@@ -741,6 +793,103 @@ func (wb *Workbook) passChangedLocked(before passSnapshot) bool {
 		}
 	}
 	return false
+}
+
+// footprintMetadataChangedLocked reports whether spill/array/blocker metadata
+// changed relative to the captured pre-wave state; the dep index embeds those
+// dynamic edges and must be rebuilt when they move.
+func (wb *Workbook) footprintMetadataChangedLocked(ws waveState) bool {
+	if len(wb.spills) != len(ws.spills) || len(wb.spillBlockers) != len(ws.blockers) ||
+		len(wb.arrayRects) != len(ws.arrayRects) {
+		return true
+	}
+	for k, rec := range wb.spills {
+		old, ok := ws.spills[k]
+		if !ok || old.rect != rec.rect {
+			return true
+		}
+	}
+	for k, v := range wb.spillBlockers {
+		old, ok := ws.blockers[k]
+		if !ok || old != v {
+			return true
+		}
+	}
+	for k, r := range wb.arrayRects {
+		old, ok := ws.arrayRects[k]
+		if !ok || old != r {
+			return true
+		}
+	}
+	return false
+}
+
+// spillExpansionReadersLocked returns formula cells outside nodes that read a
+// spill or CSE footprint whose rectangle was created, resized, or removed by
+// the partial wave.
+func (wb *Workbook) spillExpansionReadersLocked(ws waveState, nodes []cell.Coord) []cell.Coord {
+	changed := false
+	var rects []formula.RangeRect
+	for anchor, rec := range wb.spills {
+		old, ok := ws.spills[anchor]
+		if !ok || old.rect != rec.rect {
+			changed = true
+		}
+		rects = append(rects, rec.rect)
+	}
+	for anchor := range ws.spills {
+		if _, ok := wb.spills[anchor]; !ok {
+			changed = true
+		}
+	}
+	if len(wb.spills) != len(ws.spills) {
+		changed = true
+	}
+	for anchor, rect := range wb.arrayRects {
+		old, ok := ws.arrayRects[anchor]
+		if !ok || old != rect {
+			changed = true
+		}
+		rects = append(rects, rect)
+	}
+	for anchor := range ws.arrayRects {
+		if _, ok := wb.arrayRects[anchor]; !ok {
+			changed = true
+		}
+	}
+	if len(wb.arrayRects) != len(ws.arrayRects) {
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	for _, rec := range ws.spills {
+		rects = append(rects, rec.rect)
+	}
+	for _, rect := range ws.arrayRects {
+		rects = append(rects, rect)
+	}
+	idx := wb.ensureDepIndexLocked()
+	nodeSet := make(map[cell.Coord]bool, len(nodes))
+	for _, c := range nodes {
+		nodeSet[c] = true
+	}
+	seen := make(map[cell.Coord]bool)
+	var out []cell.Coord
+	for _, rect := range rects {
+		for _, r := range idx.readersOfRect(rect) {
+			if nodeSet[r] || seen[r] {
+				continue
+			}
+			if _, ok := wb.formulas[r]; !ok {
+				continue
+			}
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 func dynamicAdjEqual(a, b map[cell.Coord][]cell.Coord) bool {

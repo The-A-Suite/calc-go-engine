@@ -54,13 +54,6 @@ func (wb *Workbook) PasteSpecial(sheet uint16, r1, c1, r2, c2 uint32, dst cell.C
 		return err
 	}
 	content := wb.collectRangeLocked(sheet, r1, c1, r2, c2)
-	if opts.Transpose && opts.Formulas {
-		for _, item := range content {
-			if item.hasFormula {
-				return fmt.Errorf("engine: transposing formulas is not supported")
-			}
-		}
-	}
 	byCoord := make(map[cell.Coord]rangeCellContent, len(content))
 	for _, item := range content {
 		byCoord[item.coord] = item
@@ -100,11 +93,21 @@ func (wb *Workbook) PasteSpecial(sheet uint16, r1, c1, r2, c2 uint32, dst cell.C
 					if item.hasFormula {
 						switch {
 						case opts.Formulas:
-							text, err := formula.ShiftFormula(
-								item.formulaText, item.coord.Sheet(), resolver,
-								int(writeCoord.Row())-int(item.coord.Row()),
-								int(writeCoord.Col())-int(item.coord.Col()),
-							)
+							var text string
+							var err error
+							if opts.Transpose {
+								text, err = formula.TransposeFormula(
+									item.formulaText, item.coord.Sheet(), resolver,
+									int(item.coord.Row()), int(item.coord.Col()),
+									int(writeCoord.Row()), int(writeCoord.Col()),
+								)
+							} else {
+								text, err = formula.ShiftFormula(
+									item.formulaText, item.coord.Sheet(), resolver,
+									int(writeCoord.Row())-int(item.coord.Row()),
+									int(writeCoord.Col())-int(item.coord.Col()),
+								)
+							}
 							if item.opaque {
 								if err != nil {
 									text = item.formulaText

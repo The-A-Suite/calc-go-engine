@@ -190,7 +190,7 @@ covered by hand tests (for example `INFO("system")`, `XLOOKUP`/`XMATCH`,
 | Patches/snapshots | `TestPatchReportsChangesThenStabilizes`, `TestSnapshotIsolation`, `TestSnapshotConcurrentRead`, `TestEngineStatsAndPatchMetadata` |
 | Dynamic deps/clock | `TestDynamicDependencies`, `TestDynamicDependencyCycleZeroed`, `TestWaveClockFrozen`, `TestDynamicDepRecording` |
 | Deterministic PRNG | `TestRandomDeterminismAndEpoch`, `TestRandomStableAcrossDynamicPasses`, `TestRandAndRandBetween` |
-| Incremental recalc | `TestIncrementalDirtyClosureMatchesColdRecalc`, `TestIncrementalDefinedNameAndFormulaRewire`, `TestVolatileAndDynamicFormulasForceFullRecalc`, `TestDynamicArraySpillInvalidation`, `TestCalcModesManualAutoAndBatch` |
+| Incremental recalc | `TestIncrementalDirtyClosureMatchesColdRecalc`, `TestIncrementalDefinedNameAndFormulaRewire`, `TestVolatileAndDynamicFormulasIncremental`, `TestDynamicArraySpillInvalidation`, `TestCalcModesManualAutoAndBatch`, `TestIncrementalVolatileAndDynamicDeps`, `TestIncrementalSpillGrowthExpandsReaders`, `TestIncrementalDataTableMarginAndReader`, `TestIncrementalCSEFootprintAndDataTableBodyEdits`, `TestIncrementalBlockedSpillNewBlocker` |
 | Iterative cycles | `TestIterativeConvergentCycle`, `TestIterativeNonConvergenceSetsAllMembersNum`, `TestIterativeSettings` |
 | Cancellation | `TestCancellationRollsBackWave`, `TestPreCanceledContextReturnsError`, `TestCancellationDuringArrayGeneration` |
 | MTC determinism/stats | `TestWorkerDeterminism`, `TestWorkStealingStatsAndDeterminism`, `TestStatsPlumbingForSequentialWave` |
@@ -213,8 +213,8 @@ covered by hand tests (for example `INFO("system")`, `XLOOKUP`/`XMATCH`,
 | Copy/move/paste/fill | `TestCopyRangeTranslationAndGhostGuard`, `TestMoveRangeRewritesPrecedents`, `TestCrossSheetMoveRange`, `TestPasteSpecialOptions`, `TestFillSeriesModes` |
 | Sort/find/clear | `TestSortRangeValuesFormulasAndUndo`, `TestSortBlankLastAndRejectsMerge`, `TestFindReplaceValuesFormulasAndRollback`, `TestClearContentsAndFormats` |
 | Undo/redo | `TestUndoRedoHistory`, `TestUndoRedoSpillFootprint`, `TestUndoDisabled`, `TestUndoGroupsAndDepthLimit` |
-| Merges/visibility/protection | `TestMergedCellWriteSemantics`, `TestHiddenRowsSubtotalAggregateAndVisibility`, `TestProtectionSemanticsAndCalcBin`, `TestVisibilityHiddenRowsColsProtectionRoundTrip` |
-| What-if/display | `TestGoalSeekConvergesAndRollsBack`, `TestUX4GoalSeekOptions`, `TestUX4DataTableColumnAndRow`, `TestUX4DataTableTwoDimensional`, `TestUX4DataTableCalcAutoExceptTables`, `TestUX4Scenarios`, `TestUX4DisplayAPI` |
+| Merges/visibility/protection | `TestMergedCellWriteSemantics`, `TestHiddenRowsSubtotalAggregateAndVisibility`, `TestProtectionSemanticsAndCalcBin`, `TestProtectionPasswordHashes`, `TestProtectionPasswordHashXMLRoundTrip`, `TestModernProtectionHashXMLRoundTrip`, `TestProtectionOptionsAndWorkbookLocksRoundTrip`, `TestVisibilityHiddenRowsColsProtectionRoundTrip` |
+| What-if/display | `TestGoalSeekConvergesAndRollsBack`, `TestUX4GoalSeekOptions`, `TestUX4DataTableColumnAndRow`, `TestUX4DataTableTwoDimensional`, `TestUX4DataTableCalcAutoExceptTables`, `TestDataTableXMLRoundTrip`, `TestDataTableXMLOneDimensionalRoundTrip`, `TestUX4Scenarios`, `TestScenariosCalcBinRoundTrip`, `TestScenarioXMLRoundTrip`, `TestUX4DisplayAPI` |
 
 ### 4.6 Formatting
 
@@ -258,13 +258,24 @@ covered by hand tests (for example `INFO("system")`, `XLOOKUP`/`XMATCH`,
 | Grouping | `TestGroupBy`: multi-aggregate grouping, first-seen order, default output names, global aggregation, empty table, null group key preservation, error cases |
 | Engine bridge | `TestSnapshotColumnarTable`, `TestSnapshotColumnarTableFromTable`: range type inference (number/bool/string/mixed/error/null), default headers, validation errors, Excel table data rows (header/totals excluded, case-insensitive name, table name preserved) |
 
+### 4.11 Gap-closure and follow-up cases (transpose, dataTable, scenarios, protection, pivots, incremental)
+
+| Area | Key test cases / assertions |
+|---|---|
+| Formula transpose | `TestTransposeFormula`: relative offsets swapped across axes, range orientation, absolute refs fixed, whole-column ↔ whole-row conversion, sheet qualifiers preserved; `TestPasteSpecialOptions`: transposed formula rewrite and recalculation |
+| OOXML data tables | `TestDataTableXMLRoundTrip`, `TestDataTableXMLOneDimensionalRoundTrip`: `<f t="dataTable">` with `ref`/`dt2D`/`dtr`/`r1`/`r2` on the body top-left cell, corner formula, cached values, reload metadata and recalculation |
+| Scenario persistence | `TestScenariosCalcBinRoundTrip`, `TestScenarioXMLRoundTrip`: `.calcbin` and `<scenarios>`/`<scenario>`/`<inputCells>` round-trip including number/string/bool values, `comment`/`user`/`locked`/`hidden`, schema ordering |
+| Protection hashes/options | `TestProtectionPasswordHashes`, `TestProtectionPasswordHashXMLRoundTrip`, `TestModernProtectionHashXMLRoundTrip`: legacy 16-bit and SHA-512 salted/spun hash verification, sheet/workbook hash APIs, `.xlsx` and `.calcbin` round-trip; `TestProtectionOptionsAndWorkbookLocksRoundTrip`: per-permission `SheetProtectionOptions` defaults/round-trip and `lockStructure`/`lockWindows`/`lockRevision` |
+| Pivots / `GETPIVOTDATA` | `TestGetPivotDataWorkbook`: pivot name and anchor lookup, field/item filters, aggregations, error cases, `.calcbin` round-trip; `TestPivotTableSampleLoadsModels`: OOXML pivot cache/definition loading from `ExcelPivotTableSample.xlsx` |
+| Incremental dynamic/volatile | `TestIncrementalVolatileAndDynamicDeps`: volatile and dynamic formulas recompute only their dirty closure; `TestIncrementalSpillGrowthExpandsReaders`: spill growth retries with expanded readers; `TestIncrementalDataTableMarginAndReader`: margin edits dirty corner/body/readers; `TestIncrementalCSEFootprintAndDataTableBodyEdits`: edits inside CSE footprints and data-table bodies dirty their owners and are overwritten on the next wave; `TestIncrementalBlockedSpillNewBlocker`: a new earlier blocker updates a `#SPILL!` anchor's blocker incrementally; fuzz parity seeds cover overlapping footprints/SCCs |
+
 ---
 
 ## 5. Production-readiness blocker test coverage
 
 | Blocker | Covering tests / evidence |
 |---|---|
-| Dynamic deps (`INDEX`/`OFFSET`/`INDIRECT`) dirty dependents | `TestDynamicDependencies`, `TestDynamicDepRecording`, `TestUX3IndirectWholeReferences` |
+| Dynamic deps (`INDEX`/`OFFSET`/`INDIRECT`) dirty dependents | `TestDynamicDependencies`, `TestDynamicDepRecording`, `TestUX3IndirectWholeReferences`, `TestIncrementalVolatileAndDynamicDeps` |
 | Volatile memo per top-level cell; `NOW()` per wave | `TestWaveClockFrozen`, `TestRandomStableAcrossDynamicPasses`, `TestClockFunctions` |
 | `INDEX` zero index/sub-array semantics | `TestIndex`, golden `lookup*` fixtures, Excel-oracle parity (`POWER(0,0)`/`INDEX`) |
 | `SUMPRODUCT`/`MMULT` dimension errors | `TestArrayAwareAggregatesAndFunctions`, `TestMoreAggregates` |
@@ -314,7 +325,7 @@ executions**, zero failures.
 
 | Benchmark | Package | Target / baseline |
 |---|---|---|
-| `BenchmarkLinearChain_100k` | `engine` | < 25 ms (`GOMAXPROCS=8`); measured ~20.2 ms |
+| `BenchmarkLinearChain_100k` | `engine` | < 25 ms on the 6-core/14 GB gate (`GOMAXPROCS=6`); historical 8-core/16 GB measurement ~20.2 ms |
 | `BenchmarkFanOut_100k` | `engine` | < 20 ms; measured ~11.8 ms |
 | `BenchmarkColumnarSum_1M` | `engine` | < 5 ms; measured ~1.25 ms |
 | `BenchmarkVLookupTable_50k` | `formula` | < 25 ms; measured ~1.7 µs/query baseline |
@@ -327,9 +338,11 @@ executions**, zero failures.
 | `BenchmarkTileGet` | `storage` | Tile access baseline |
 | `BenchmarkObjSlabAlloc` | `storage` | Slab allocation baseline |
 
-Reference note: local results were measured on an 8-core/16-thread Ryzen 7
-7730U (15 W class) at `GOMAXPROCS=8`; formal production sign-off should record
-reference hardware, pin `GOMAXPROCS=8`, and capture power/thermal conditions.
+Reference note: historical local results were measured on an 8-core/16-thread
+Ryzen 7 7730U (15 W class) at `GOMAXPROCS=8`; the Prod-ready release gate is
+defined for 6-core/14 GB reference hardware at `GOMAXPROCS=6`. Formal
+production sign-off should record that reference hardware, pin
+`GOMAXPROCS=6`, and capture power/thermal conditions.
 The harness has already shown environment sensitivity: in `powersave` governor
 at ~68–70 °C, `BenchmarkLinearChain_100k` measured ~36–39 ms (failing the
 25 ms worst-trial check) while other targets still passed. Run formal sign-off
@@ -340,7 +353,7 @@ cross-package benchmark contention.
 Repeatable sign-off harness:
 
 ```bash
-go run ./tools/benchsignoff                         # all benchmarks, 5 trials, GOMAXPROCS=8
+go run ./tools/benchsignoff                         # all benchmarks, 5 trials, GOMAXPROCS=6
 go run ./tools/benchsignoff -count 3 -benchtime 1s  # explicit trial count/time
 go run ./tools/benchsignoff -json -out report.json  # machine-readable output
 go run ./tools/benchsignoff -bench BenchmarkLinearChain_100k
@@ -395,8 +408,8 @@ not require Excel, LibreOffice, Windows, or a license.
 
 ## 9. Test inventory (current)
 
-352 `Test*` functions, 5 `Fuzz*` targets, and 12 `Benchmark*` functions across
-92 `_test.go` files:
+368 `Test*` functions, 5 `Fuzz*` targets, and 12 `Benchmark*` functions across
+102 `_test.go` files:
 
 - `cell/bench_test.go`: `BenchmarkCellValueAlloc`
 - `cell/coerce_test.go`: `TestToNumberMatrix`, `TestEqualityQuirks`, `TestEqualPropagatesError`, `TestCompareTypeOrder`, `TestArithmetic`, `TestNegateAndPercent`, `TestConcat`, `TestFormatGeneral`
@@ -409,12 +422,16 @@ not require Excel, LibreOffice, Windows, or a license.
 - `engine/dynamic_test.go`: `TestDynamicDependencies`, `TestDynamicDependencyCycleZeroed`, `TestWaveClockFrozen`
 - `engine/engine_test.go`: `TestValueRoundTripAcrossTiles`, `TestFormulaDependencyChain`, `TestRangeDependency`, `TestCycleBecomesZeroAndDownstreamEvaluates`, `TestSelfReferenceCycle`, `TestPatchReportsChangesThenStabilizes`, `TestSnapshotIsolation`, `TestFormulaTextAndClear`, `TestSetFormulaRejectsBadInput`, `TestInputLocale`, `TestSheetBounds`, `TestSnapshotConcurrentRead`, `TestLazyFunctionsInWorkbook`, `TestCriteriaAndLookupInWorkbook`, `TestDateFunctionsInWorkbook`, `TestClockInjectionInWorkbook`, `TestReferenceFunctionsInWorkbook`
 - `engine/fuzz_test.go`: `FuzzFormulaEngine`
+- `engine/incremental_dynamic_test.go`: `TestIncrementalVolatileAndDynamicDeps`, `TestIncrementalSpillGrowthExpandsReaders`, `TestIncrementalDataTableMarginAndReader`, `TestIncrementalCSEFootprintAndDataTableBodyEdits`, `TestIncrementalBlockedSpillNewBlocker`
 - `engine/interner_test.go`: `TestInternerEpochSweep`, `TestInternerSweepPinsSnapshots`, `TestInternerCeilingReturnsNumError`
 - `engine/locale_test.go`: `TestLocalizedFormulaInput`
 - `engine/meta_test.go`: `TestMetaFunctionsInWorkbook`
 - `engine/names_test.go`: `TestDefinedNameConstantAndRange`, `TestDefinedNameComposition`, `TestDefinedNameScopes`, `TestDefinedNameCycleAndMissing`, `TestDefinedNameDependencyOrder`, `TestCrossSheetReferences`, `TestDefinedNameWithSheetReference`, `TestSameFormulaTextOnDifferentSheets`, `TestNameAPI`
+- `engine/pivot_test.go`: `TestGetPivotDataWorkbook`
+- `engine/protection_test.go`: `TestProtectionPasswordHashes`
 - `engine/prod_bench_test.go`: `BenchmarkCancellationLatency`, `BenchmarkMemory_1M`, `BenchmarkUndoRedoStackTruncation`, `BenchmarkInternerGrowth`
 - `engine/random_test.go`: `TestRandomDeterminismAndEpoch`, `TestRandomStableAcrossDynamicPasses`
+- `engine/scenario_persist_test.go`: `TestScenariosCalcBinRoundTrip`
 - `engine/serialize_test.go`: `TestEncodePatchJSON`, `TestViewportCells`
 - `engine/sheetmeta_test.go`: `TestSheetMetaAPI`
 - `engine/spills_test.go`: `TestDynamicArraySpillAndSpillRef`, `TestSpillBlockedAnchor`, `TestSpillGhostWriteProtection`, `TestSpillDependencyOrdering`, `TestSpillBlockedByFormulaCell`, `TestNestedArrayAndLambdaRejectedAtCommit`, `TestDefinedNameLambdaRecursion`, `TestSpillPatchIncludesGhosts`, `TestArrayCriteriaSpill`, `TestCSEArrayFormula`, `TestSpillRefOnFootprintRange`, `TestSpillRefOnScalarIsRefError`, `TestImplicitIntersectionOnSpillRef`, `BenchmarkDynamicArraySpill_10k`
@@ -427,7 +444,7 @@ not require Excel, LibreOffice, Windows, or a license.
 - `engine/v5_stats_test.go`: `TestEngineStatsAndPatchMetadata`, `TestCalcBinRoundTrip`
 - `engine/v5_structure_test.go`: `TestInsertDeleteRows`, `TestDeleteWholeRangeBecomesRef`, `TestInsertDeleteColsAndMeta`, `TestSpillReshapesWithStructuralEdit`, `TestDeleteSheetRewritesAndUndo`, `TestUndoDeleteSheetRestoresSpill`, `TestDeleteFirstSheetRemapsIDs`, `TestCopyRangeTranslationAndGhostGuard`, `TestMoveRangeRewritesPrecedents`, `TestUndoRedoHistory`, `TestUndoRedoSpillFootprint`, `TestUndoDisabled`, `TestGoalSeekConvergesAndRollsBack`
 - `engine/v5_ux0_test.go`: `TestOpaqueFormulaRoundTripAndUndo`, `TestRichTextMetadataLifecycle`, `TestCalcBinOpaqueAndRichRoundTrip`
-- `engine/v5_ux1_test.go`: `TestIncrementalDirtyClosureMatchesColdRecalc`, `TestIncrementalDefinedNameAndFormulaRewire`, `TestVolatileAndDynamicFormulasForceFullRecalc`, `TestDynamicArraySpillInvalidation`, `TestCalcModesManualAutoAndBatch`, `TestPrecisionAsDisplayedRounding`, `TestCalcBinPrecisionRoundTrip`
+- `engine/v5_ux1_test.go`: `TestIncrementalDirtyClosureMatchesColdRecalc`, `TestIncrementalDefinedNameAndFormulaRewire`, `TestVolatileAndDynamicFormulasIncremental`, `TestDynamicArraySpillInvalidation`, `TestCalcModesManualAutoAndBatch`, `TestPrecisionAsDisplayedRounding`, `TestCalcBinPrecisionRoundTrip`
 - `engine/v5_ux2_test.go`: `TestPasteSpecialOptions`, `TestClearContentsAndFormats`, `TestFillSeriesModes`, `TestSortRangeValuesFormulasAndUndo`, `TestFindReplaceValuesFormulasAndRollback`, `TestCrossSheetMoveRange`, `TestUndoGroupsAndDepthLimit`, `TestMergedCellWriteSemantics`, `TestHiddenRowsSubtotalAggregateAndVisibility`, `TestProtectionSemanticsAndCalcBin`, `TestSortBlankLastAndRejectsMerge`
 - `engine/v5_ux3_test.go`: `TestUX3WholeColumnRowRecalcAndDiagnostics`, `TestUX3WholeRefStructuralRewrite`, `TestUX3SpillBlockerDiagnostics`, `TestUX3CellFilenameAndParseError`, `TestUX3LocalizedErrorLiteralsInWorkbook`
 - `engine/v5_ux4_test.go`: `TestUX4DisplayAPI`, `TestUX4GoalSeekOptions`, `TestUX4DataTableColumnAndRow`, `TestUX4DataTableTwoDimensional`, `TestUX4DataTableCalcAutoExceptTables`, `TestUX4Scenarios`
@@ -462,6 +479,7 @@ not require Excel, LibreOffice, Windows, or a license.
 - `formula/text_more_test.go`: `TestRoundDirected`, `TestTextJoin`, `TestSubstitute`, `TestSearch`, `TestValueLocale`, `TestValue`
 - `formula/textfmt_test.go`: `TestTextFunction`
 - `formula/tier1_extra_test.go`: `TestAggregateFunction`, `TestAggregateSkipsNested`, `TestReferenceAndInfoHelpers`
+- `formula/transpose_test.go`: `TestTransposeFormula`
 - `formula/v2_functions_test.go`: `TestMoreAggregates`, `TestMoreInformation`, `TestReplaceAndNumberValue`, `TestDatedif`
 - `formula/v2_more_test.go`: `TestTextAndInfoV2More`, `TestDateTimeV2More`, `TestStatsV2More`, `TestFinancialAndLookupV2More`
 - `formula/v3_test.go`: `TestLetAndLambda`, `TestSequenceAndShaping`, `TestArrayShapingFunctions`, `TestTextShapingFunctions`, `TestCombinators`, `TestSpillRefOnArrayExpressions`, `TestArrayCriteriaLifting`, `TestRandArray`, `TestReduceLargeSequence`
@@ -482,7 +500,12 @@ not require Excel, LibreOffice, Windows, or a license.
 - `storage/slab_v4_test.go`: `TestTransientSlabAllocResetStale`, `TestDurableSlabAllocSetFree`, `TestCopyPromoteHandleSharedGraph`, `TestCopyPromoteHandleCyclicGraph`
 - `storage/tile_test.go`: `TestTileSetGetMaskVersion`, `TestTileClearOnEmpty`, `TestTileKeyDistinct`, `TestLocalIndex`
 - `xlsx/corpus_test.go`: `TestCorpusRoundTrip`, `TestRealWorldCorpusRoundTrip`, `TestCorpusLibreOfficeReopen`
+- `xlsx/datatable_test.go`: `TestDataTableXMLRoundTrip`, `TestDataTableXMLOneDimensionalRoundTrip`
 - `xlsx/fuzz_test.go`: `FuzzStreamWorksheet`, `FuzzOOXMLTextRoundTrip`, `FuzzReadArchive`
+- `xlsx/pivot_test.go`: `TestPivotTableSampleLoadsModels`
+- `xlsx/protection_hash_test.go`: `TestProtectionPasswordHashXMLRoundTrip`, `TestModernProtectionHashXMLRoundTrip`
+- `xlsx/protection_options_test.go`: `TestProtectionOptionsAndWorkbookLocksRoundTrip`
+- `xlsx/scenario_test.go`: `TestScenarioXMLRoundTrip`
 - `xlsx/v5_test.go`: `TestPackagePassthroughAndOOXMLText`, `TestFuturePrefixRestoreAndControlChars`, `TestSharedFormulaSurvivesStructuralEdit`
 - `xlsx/v5_ux0_test.go`: `TestUnsupportedFormulaPreservedRoundTrip`, `TestRichTextStringsRoundTrip`, `TestTableXMLPreservedAndPatched`
 - `xlsx/v5_ux1_test.go`: `TestPrecisionAsDisplayedCalcPrRoundTrip`
@@ -504,7 +527,8 @@ not require Excel, LibreOffice, Windows, or a license.
 - Fuzz campaigns are time-boxed; the release gate requires a 1-hour
   `FuzzFormulaEngine` run.
 - Performance numbers vary with thermals/power limits on 15 W mobile CPUs;
-  release sign-off must pin reference hardware and conditions.
+  release sign-off must pin the 6-core/14 GB reference hardware
+  (`GOMAXPROCS=6`) and power/thermal conditions.
 - Known functional limitations (see
   [PROJECT_DOCUMENTATION.md §17](PROJECT_DOCUMENTATION.md#17-known-limitations))
   remain documented rather than tested as supported behavior.

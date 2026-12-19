@@ -77,6 +77,7 @@ type Snapshot struct {
 	Sheets               []Sheet
 	Names                []DefinedName
 	Tables               []Table
+	Pivots               []PivotTable
 	Date1904             bool
 	StylesXML            []byte
 	StyleFormats         []string
@@ -85,11 +86,15 @@ type Snapshot struct {
 	ArrayRefs            map[cell.Coord]formula.RangeRect
 	ColumnSegments       map[storage.ColumnKey][]*storage.ColumnSegment
 	DataTables           map[cell.Coord]DataTable
+	Scenarios            []Scenario
 	Iterative            bool
 	IterateCount         int
 	IterateDelta         float64
 	PrecisionAsDisplayed bool
 	StructureProtected   bool
+	StructureHash        PasswordHash
+	LockWindows          bool
+	LockRevision         bool
 	FilePath             string
 	Extras               PackageExtras
 	In                   *intern.Interner
@@ -166,6 +171,7 @@ type Workbook struct {
 	sheetMeta            map[uint16]SheetMeta  // per-sheet layout metadata
 	names                map[string]*nameEntry // defined names, keyed by scope+name
 	tables               map[string]Table      // tables, keyed by lowercase name
+	pivots               map[string]PivotTable // pivot table models, keyed by lowercase name
 	stylesXML            []byte                // imported xl/styles.xml, preserved verbatim
 	styleFormats         []string              // style index -> number-format code
 	sheets               []Sheet
@@ -218,8 +224,11 @@ type Workbook struct {
 	batchDepth           int
 	precisionAsDisplayed bool
 	structureProtected   bool
+	structureHash        PasswordHash
+	lockWindows          bool
+	lockRevision         bool
 	fileName             string
-	arraySeen            bool
+	tablesDirty          bool
 	undoLimit            int
 	undoGroups           []undoGroup
 	snap                 atomic.Pointer[Snapshot]
@@ -268,6 +277,7 @@ func NewBlank() *Workbook {
 		sheetMeta:      make(map[uint16]SheetMeta),
 		names:          make(map[string]*nameEntry),
 		tables:         make(map[string]Table),
+		pivots:         make(map[string]PivotTable),
 		spills:         make(map[cell.Coord]*spillRecord),
 		spillBlockers:  make(map[cell.Coord]cell.Coord),
 		arrayRects:     make(map[cell.Coord]formula.RangeRect),
@@ -919,6 +929,7 @@ func (wb *Workbook) publishLocked() *Snapshot {
 		Sheets:               append([]Sheet(nil), wb.sheets...),
 		Names:                wb.namesListLocked(),
 		Tables:               wb.tablesListLocked(),
+		Pivots:               wb.pivotsListLocked(),
 		Date1904:             wb.date1904,
 		StylesXML:            wb.stylesXML,
 		StyleFormats:         append([]string(nil), wb.styleFormats...),
@@ -927,11 +938,15 @@ func (wb *Workbook) publishLocked() *Snapshot {
 		ArrayRefs:            arrayRefs,
 		ColumnSegments:       segments,
 		DataTables:           dataTables,
+		Scenarios:            wb.scenariosListLocked(),
 		Iterative:            wb.iterate,
 		IterateCount:         wb.iterateCount,
 		IterateDelta:         wb.iterateDelta,
 		PrecisionAsDisplayed: wb.precisionAsDisplayed,
 		StructureProtected:   wb.structureProtected,
+		StructureHash:        wb.structureHash,
+		LockWindows:          wb.lockWindows,
+		LockRevision:         wb.lockRevision,
 		FilePath:             wb.fileName,
 		Extras:               wb.extras.clone(),
 		In:                   wb.in,

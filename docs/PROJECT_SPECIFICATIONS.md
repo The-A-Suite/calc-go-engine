@@ -42,10 +42,10 @@ public API rather than forking the engine.
 | FR-01 | Cell coordinates support Excel grid limits (1,048,576 rows × 16,384 columns, 65,536 sheets), bijective base-26 A1 column names, A1 parsing, sheet-qualified and escaped sheet names | Delivered |
 | FR-02 | Typed cell values (empty, number, bool, interned string, error, array, reference, lambda, entity, omitted) with Excel coercion, comparison, arithmetic, concatenation, and error propagation | Delivered |
 | FR-03 | Excel formula language: en-US lexer, Pratt parser, bytecode compiler, stack VM, operators/precedence, array constants, references/ranges, cross-sheet references, defined names, structured table references, `_xlfn.`/`_xlws.` prefixes, `@` implicit intersection, `#` spill references, whole-column/row and union references, A1↔R1C1 translation | Delivered |
-| FR-04 | Built-in function library of **245** functions covering aggregate, statistics, text, logical/information, math/trig, date/time, lookup/reference, financial, dynamic-array shaping, and higher-order families | Delivered |
+| FR-04 | Built-in function library of **246** functions covering aggregate, statistics, text, logical/information, math/trig, date/time, lookup/reference (including `GETPIVOTDATA`), financial, dynamic-array shaping, and higher-order families | Delivered |
 | FR-05 | `LET`/`LAMBDA` lexical scopes, capture-by-value closures, currying, optional parameters with `ISOMITTED`, named/LET recursion, tail-call optimization, and combinators (`MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`) | Delivered |
 | FR-06 | Dynamic array spilling with deterministic upper-left-first conflict resolution, `#SPILL!` blocked anchors, ghost-cell read/write semantics, `A1#` spill range references, legacy CSE array formulas (`SetArrayFormula`), and array resource caps | Delivered |
-| FR-07 | Dependency-driven recalculation: scalar/range/defined-name/structured-ref/closure/dynamic dependencies, incremental dirty-set waves, cycles (zero or iterative solver), volatile functions, wave-frozen `NOW`/`TODAY`, deterministic PRNG | Delivered |
+| FR-07 | Dependency-driven recalculation: scalar/range/defined-name/structured-ref/closure/dynamic dependencies, incremental dirty-set waves for volatile/dynamic formulas, array/spill footprints, and data tables (volatile reseeding, dynamic dependency passes, spill-growth reader expansion), cycles (zero or iterative solver), wave-frozen `NOW`/`TODAY`, deterministic PRNG | Delivered |
 | FR-08 | Calculation modes `CalcManual`, `CalcAuto`, `CalcAutoExceptTables`, batch coalescing (`BeginBatch`/`CommitBatch`), cancellation with pre-wave rollback, and deterministic multi-worker evaluation (`SetWorkers`) | Delivered |
 | FR-09 | Excel-compatible number/date/text formatting: General, fixed/percent/currency/accounting, scientific, fractions, dates/times/elapsed, four-section formats, colors/conditions, locale names/separators, calendars (Hijri/Thai/Japanese era), structured display metadata, bounded format cache | Delivered |
 | FR-10 | Workbook diagnostics: precedents/dependents, spill blocker lookup, `FORMULATEXT`/`ISFORMULA`, positioned `formula.ParseError`, `ENGINE` stats, deterministic sorted recalc patches | Delivered |
@@ -63,6 +63,7 @@ public API rather than forking the engine.
 | FR-22 | Serialization-friendly engine payloads: JSON-ready cell values, patch updates (`EncodePatch`), sparse viewport/display-range cells (`ViewportCells`), and JSON tags on display metadata | Delivered |
 | FR-23 | Optional zero-dependency columnar analytics package (`columnar`): nullable typed columns, filter/select/take/sort, column aggregates, grouped aggregation, and snapshot range/Excel-table bridges | Delivered |
 | FR-24 | Repeatable benchmark sign-off harness (`tools/benchsignoff`): pins `GOMAXPROCS`, runs multiple trials, records hardware/governor/thermal context, checks §12.2 and blocker targets | Delivered |
+| FR-25 | Pivot-table models (`PivotTable`/`PivotDataField`/`PivotRecord`, `SetPivotTable`) with `GETPIVOTDATA` field/item filtering and aggregations, OOXML pivot-cache loading and `.calcbin` persistence, sheet/workbook permission options (`SheetProtectionOptions`, workbook lock flags) and `GETPIVOTDATA` function | Delivered |
 
 ### Engine functional boundary
 
@@ -105,17 +106,16 @@ v2 capability:
 ### Explicitly deferred / not implemented
 
 - Generation of brand-new style definitions (imported styles preserve).
-- Full OOXML `<f t="dataTable">` read/write (body cells round-trip as values).
-- Scenario persistence in `.calcbin`/`.xlsx` (in-memory only).
 - OOXML shared-formula grouping is heuristic on write; readers always expand
   shared formulas.
 - OpenTelemetry span export (deferred to preserve zero dependencies; telemetry
   is exposed through `EngineStats`/`RecalcPatch`).
-- Password hash/permission-level protection modeling (boolean flags only).
-- `PasteSpecial` transpose of formula cells (values/formats transpose freely).
+- Pivot refresh, pivot-layout editing, and fine-grained per-cell locked/unlocked
+  style enforcement; pivot cache models are read-only inputs for `GETPIVOTDATA`,
+  and per-permission sheet/workbook protection options round-trip.
 - Hidden-column filtering in `SUBTOTAL`/`AGGREGATE` (hidden rows are modeled).
 - Non-tail Lambda recursion beyond caps, unsupported defined-name bodies,
-  exotic Excel functions not in the 245-function registry.
+  exotic Excel functions not in the 246-function registry.
 - Full OOXML fidelity for charts/pivots/etc. is **preservation**, not editing.
 
 ---
@@ -127,25 +127,28 @@ v2 capability:
 | NFR-01 | **Excel parity** (bug-for-bug target): coercion, equality quirks, rounding, dates, errors, dynamic arrays, spills | 648 Excel-authored golden cases across 14 fixtures; `TestGoldenFixtures`; mismatches are bugs |
 | NFR-02 | **Determinism**: identical results for fixed seed across worker counts and scheduling | 1-worker vs 8-worker `RecalcPatch` equality tests; `FuzzFormulaEngine`; wave-frozen clocks; deterministic `ChaCha8` PRNG |
 | NFR-03 | **Thread safety / race freedom** | `go test -race ./...` clean; immutable COW snapshots; single-writer coordinator + read-only workers |
-| NFR-04 | **Performance targets** (§12.2): streaming and parallel calculation | At `GOMAXPROCS=8` on reference/dev 8-core 16 GB: `LinearChain_100k` ~20 ms (<25 ms), `FanOut_100k` ~11–12 ms (<20 ms), `ColumnarSum_1M` ~1.25 ms (<5 ms), `VLookupTable_50k` ~1.7 µs, `DynamicArraySpill_10k` ~9.4 ms (<15 ms) |
+| NFR-04 | **Performance targets** (§12.2): streaming and parallel calculation | On the 6-core/14 GB reference hardware at `GOMAXPROCS=6`: `LinearChain_100k` <25 ms, `FanOut_100k` <20 ms, `ColumnarSum_1M` <5 ms, `VLookupTable_50k` <25 ms, `DynamicArraySpill_10k` <15 ms. Historical 8-core/16 GB dev measurements (`GOMAXPROCS=8`): `LinearChain_100k` ~20 ms, `FanOut_100k` ~11–12 ms, `ColumnarSum_1M` ~1.25 ms, `VLookupTable_50k` ~1.7 µs/query, `DynamicArraySpill_10k` ~9.4 ms |
 | NFR-05 | **Memory and GC bounds** | 1M dense cells ~18.03 MB live heap (<45 MB), ~0.02 ms GC pause (<1 ms); pointer-free 16-byte `CellValue`; sparse tiles/segments |
 | NFR-06 | **Resource caps** | `MaxRows` 1,048,576; `MaxCols` 16,384; `MaxSheets` 65,536; `MaxFormulaChars` 8,192; `MaxNestingDepth` 64; `MaxTailIterations` 1,048,576; `MaxArrayCells` 4,194,304; `MaxInternedBytes` 512 MB |
 | NFR-07 | **Robustness**: spreadsheet errors never panic; malformed input fails cleanly | Errors are stack values (`#DIV/0!`, `#VALUE!`, …); internal invariant panics reserved for engine bugs; 5 fuzz targets; 1-hour `FuzzFormulaEngine` campaign 31,087,949 executions with zero failures |
 | NFR-08 | **Portability and zero dependencies** | Go 1.27.5 pinned; standard library only; pure Go; no Excel/LibreOffice/Windows/network requirement for CI or normal library use |
 | NFR-09 | **File fidelity** | Real-world corpus round-trips idempotently; 33/33 exported corpus workbooks reopen in desktop Excel 16.0 build 20625 without repair; unknown parts/raw XML preserved |
 | NFR-10 | **Cancellation and rollback** | `CalculateContext` cancellation polls VM/loops; failed/aborted wave leaves consistent pre-wave snapshot; latency ~11–43 µs |
-| NFR-11 | **Maintainability and quality gates** | `gofmt -l .` clean; `go vet ./...`; `go test ./...`; `go test -race ./...`; 352 Go test functions across 92 test files; CI runs all gates |
+| NFR-11 | **Maintainability and quality gates** | `gofmt -l .` clean; `go vet ./...`; `go test ./...`; `go test -race ./...`; 368 Go test functions across 102 test files; CI runs all gates |
 | NFR-12 | **Documentation** | Package and exported-identifier Godoc; consolidated documentation set; CONTRIBUTING/CHANGELOG/VERSIONING maintained |
 | NFR-13 | **Observability without dependencies** | `EngineStats`, `SheetCalcStats`, sorted `RecalcPatch`; optional OTel deferred |
 | NFR-14 | **Licensing** | PolyForm Internal Use License 1.0.0: free internal/commercial use; third-party distribution forbidden; not OSI open source |
 | NFR-15 | **Versioning governance** | Semantic Versioning; `VERSION` source of truth; pre-1.0 API unstable; `2.0.0` requires `/v2` module suffix; release checklist in `VERSIONING.md` |
 | NFR-16 | **Security/sandboxing** | Formula evaluation performs no OS/network/DB access; no macro execution; bounded recursion/iterations/arrays/strings |
-| NFR-17 | **Reference-hardware sign-off** | Production readiness requires all blockers green under `-race`, 1-hour fuzz clean, real-world corpus clean, §12.2 targets on 8-core/16 GB reference hardware, and 500+ Excel golden cases; `tools/benchsignoff` makes multi-trial sign-off repeatable with hardware/governor/thermal context |
+| NFR-17 | **Reference-hardware sign-off** | Production readiness requires all blockers green under `-race`, 1-hour fuzz clean, real-world corpus clean, §12.2 targets on the 6-core/14 GB reference hardware at `GOMAXPROCS=6`, and 500+ Excel golden cases; `tools/benchsignoff` makes multi-trial sign-off repeatable with hardware/governor/thermal context |
 | NFR-18 | **App enablement without UI coupling** | JSON-friendly patch/viewport DTOs expose resolved scalar values, coordinates, and display metadata without leaking interned/slab handles; the engine remains headless and the UI track stays in a separate repository |
 
-Performance note: current measurements were recorded on an 8-core (16-thread)
-Ryzen 7 7730U with 15 W TDP class; definitive production sign-off must record
-and pin the reference hardware, `GOMAXPROCS=8`, and power/thermal conditions.
+Performance note: historical dev measurements were recorded on an 8-core
+(16-thread) Ryzen 7 7730U with 15 W TDP class at `GOMAXPROCS=8`; the
+Prod-ready release gate is defined for 6-core/14 GB reference hardware at
+`GOMAXPROCS=6`. The `1.5.0` sign-off run recorded the hardware/governor/thermal
+context and pinned `GOMAXPROCS=6` in
+[`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md#gate-evidence-status).
 
 ---
 
@@ -511,5 +514,5 @@ parts; see [PROJECT_DOCUMENTATION.md §11](PROJECT_DOCUMENTATION.md#11-xlsx-io-x
   errors.
 - Avoid retaining internal handles outside their valid lifecycle; snapshots
   are immutable and safe for concurrent readers. Public API is versioned per
-  [`VERSIONING.md`](../VERSIONING.md) and is unstable before 1.0/while released
-  as 1.x pre-Prod-ready.
+  [`VERSIONING.md`](../VERSIONING.md); while on 1.x it remains pre-2.0 and may
+  change in minor releases.

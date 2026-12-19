@@ -38,9 +38,9 @@ governance, and the roadmap.
 | Language | Go |
 | Go version pinned in `go.mod` | `1.27.5` |
 | Third-party dependencies | None (standard library only) |
-| Current version | `1.4.1` (`VERSION`) |
-| Release stage | v1–v5 and UX-0–UX-5 delivered; Prod-ready gate pending |
-| Production status | Headless calculation core works end to end; not yet production-ready |
+| Current version | `1.5.0` (`VERSION`) |
+| Release stage | v1–v5, UX-0–UX-5, and Production Readiness hardening (`1.5.0`) delivered |
+| Production status | Production-ready under the documented scope limits |
 | License | PolyForm Internal Use License 1.0.0 (not OSI open source; internal/commercial use allowed, third-party distribution forbidden) |
 | Architecture | [`docs/ARCHITECTURE_AND_STRUCTURE.md`](ARCHITECTURE_AND_STRUCTURE.md) |
 | Specifications | [`docs/PROJECT_SPECIFICATIONS.md`](PROJECT_SPECIFICATIONS.md) |
@@ -48,8 +48,8 @@ governance, and the roadmap.
 | Test plan | [`docs/TEST_PLAN.md`](TEST_PLAN.md) |
 | Public packages | `cell`, `columnar`, `engine`, `formula`, `intern`, `pkg/format`, `storage`, `xlsx` |
 | Internal packages | `internal/xdate`, `internal/xnum` |
-| Built-in functions | **245** registered functions |
-| Go test functions | **352** across **92** `_test.go` files |
+| Built-in functions | **246** registered functions |
+| Go test functions | **368** across **102** `_test.go` files |
 | Golden fixture cases | **648** across 14 JSON fixtures |
 | CI | GitHub Actions: `gofmt -l`, `go vet`, `go test`, `go test -race` |
 | Knowledge graph | `graphify-out/graph.json`, `graph.html`, `GRAPH_REPORT.md` |
@@ -90,7 +90,7 @@ Design constraints:
 ├── CONTRIBUTING.md           # Build/test workflow, adding functions, oracle/corpus
 ├── LICENSE                   # PolyForm Internal Use License 1.0.0
 ├── README.md                 # Project overview, quickstart, doc links
-├── VERSION                   # 1.4.1
+├── VERSION                   # 1.5.0
 ├── VERSIONING.md             # Semantic-versioning and release policy
 ├── go.mod                    # Module path and Go version
 ├── cell/                     # Coordinates, values, coercion, date serials
@@ -758,7 +758,7 @@ Registration helpers: `register`, `registerRef`, `registerRefFn`,
 `LookupBuiltin(name)`. `LET` and `LAMBDA` are compiler special forms rather
 than registry entries.
 
-**Total registered functions: 245.**
+**Total registered functions: 246.**
 
 ### 9.1 Aggregates (20)
 
@@ -901,10 +901,10 @@ Notes:
 - `DATEVALUE`/`TIMEVALUE` parse ISO or en-US date/time text via the same
   parser as `VALUE`.
 
-### 9.7 Lookup (7)
+### 9.7 Lookup (8)
 
 `LOOKUP`(2–3), `MATCH`(2–3), `VLOOKUP`(3–4), `HLOOKUP`(3–4), `XLOOKUP`(3–6), `XMATCH`(2–4),
-`INDEX`(2–3).
+`INDEX`(2–3), `GETPIVOTDATA`(2–*).
 
 `LOOKUP` supports vector (`lookup_vector`/`result_vector`) and array forms with
 approximate ascending matching. `INDEX` accepts a `0` index on a single-row or
@@ -915,6 +915,18 @@ whole-row/column results still yield `#VALUE!` pending spills.
 reverse search, and (for `XLOOKUP`) a custom not-found value. Search mode `-1`
 scans last-to-first; all other search modes currently scan first-to-last as a
 linear search.
+
+`GETPIVOTDATA(data_field, pivot_table_or_anchor, [field, item, ...])` resolves a
+pivot data field (matched by value-field name or source field) against a
+read-only pivot table model identified either by any anchor cell inside the
+pivot table rectangle or by table name text. Optional field/item pairs filter
+cached records: field names match case-insensitively, `(All)`/`(Multiple Items)`
+items are ignored, blank items match empty cells, and numeric items match
+numbers numerically. Results are aggregated with the data field's configured
+aggregation (default `sum`; also `count`, `countNums`, `average`, `min`, `max`,
+`product`, `var`, `varp`, `stddev`, `stddevp`). An odd number of filter
+arguments returns `#VALUE!`; unknown tables/fields, unmatched filters, or a VM
+without a pivot resolver return `#REF!`.
 
 Notes:
 
@@ -1046,7 +1058,12 @@ Notes:
 | `DefinedName{Name, Sheet, Formula}` | Workbook/sheet-scoped name (`Sheet = -1` global) |
 | `Table{Name, Sheet, R1, C1, R2, C2, HeaderRows, TotalsRows, Columns}` | Named table (ListObject) definition |
 | `MergeRange{R1, C1, R2, C2}` | Inclusive merged rectangle |
-| `SheetMeta` | Merges, column widths, row heights, freeze panes |
+| `PivotTable` | Read-only pivot table model (name, sheet, rect, fields, data fields, cached records) |
+| `PivotDataField` | Value field exposed by `GETPIVOTDATA` (`Name`, source `Field`, `Aggregation`) |
+| `PivotRecord` | One cached pivot source row keyed by field name |
+| `SheetProtectionOptions` | Per-permission sheet protection prohibitions (OOXML `sheetProtection` attributes) |
+| `PasswordHash` | Legacy 16-bit and modern algorithm/salt/spin protection password hash |
+| `SheetMeta` | Merges, column widths, row heights, freeze panes, protection |
 | `Patch{Cells}` | Sorted recalculation changes |
 | `PatchCell{Coord, Old, New}` | One changed cell |
 | `Snapshot` | Immutable copy-on-write workbook view |
@@ -1055,8 +1072,9 @@ Notes:
 `Snapshot` exported fields: `Tiles`, `Formulas`, `OpaqueFormulas`, `RichText`,
 `CellStyles`, `SheetMeta`, `Sheets`, `Names`, `Tables`, `Date1904`,
 `StylesXML`, `StyleFormats`, `Spills`, `SpillBlockers`, `ArrayRefs`,
-`ColumnSegments`, `DataTables`, `Iterative`, `IterateCount`, `IterateDelta`,
-`PrecisionAsDisplayed`, `StructureProtected`, `FilePath`, `Extras`, `In`.
+`ColumnSegments`, `DataTables`, `Pivots`, `Scenarios`, `Iterative`,
+`IterateCount`, `IterateDelta`, `PrecisionAsDisplayed`, `StructureProtected`,
+`LockWindows`, `LockRevision`, `FilePath`, `Extras`, `In`.
 
 `ErrSpillProtected` is returned when a write targets an active spill ghost
 cell.
@@ -1117,9 +1135,8 @@ Calculation and snapshots:
 - `SetCalcMode(mode CalcMode)` / `CalcMode() CalcMode` — `CalcManual`
   (default: edits mark dirty, explicit `Calculate` runs the dirty closure),
   `CalcAuto` (edit commits, `Get`/`PublishSnapshot`, and batch close trigger
-  waves), and `CalcAutoExceptTables` (auto; data-table placeholders deferred
-  until `RecalculateTables`, currently equivalent to `CalcAuto` because data
-  tables are not modeled).
+  waves), and `CalcAutoExceptTables` (auto; data-table bodies are deferred
+  until `RecalculateTables` or an explicit `Calculate`).
 - `BeginBatch()`, `CommitBatch() error`, `BatchDepth() int` — nestable batch
   scope that defers automatic recalculation and coalesces edits into one wave
   when the outermost batch closes.
@@ -1129,7 +1146,7 @@ Calculation and snapshots:
   Persisted in snapshots, `.calcbin`, and xlsx
   `<calcPr precisionAsDisplayed="1">`.
 - `RecalculateTables() (Patch, error)` — flushes pending dirty work and deferred
-  table work (currently a full dirty wave).
+  table work.
 - `SetWorkers(n int)` and `Workers() int` — MTC worker goroutines (default
   `GOMAXPROCS(0)`, at least 1); layers smaller than 32 cells run sequentially.
 
@@ -1137,19 +1154,28 @@ Calculation details:
 
 1. Determine the dirty set. Mutations record changed input cells
    (`dirtyCells`) and edited formula cells (`dirtyFormulas`); structural edits,
-   name/table/locale/clock/seed/style/iterative/precision changes, undo/redo,
-   and array-formula edits set `dirtyAll`. A lazily built reverse precedence
-   index (`engine/dirty.go`) maps cells to formula readers through direct refs,
-   ranges bucketed by 64×64 tile, structured table references, bare table
-   names, recursively expanded defined names, and lambda bodies. The dirty
-   closure walks readers transitively and also expands spill/CSE anchor
-   footprints. The wave is **full** when `dirtyAll` is set, when any active
-   formula/name program is volatile/dynamic (`RAND`, `RANDBETWEEN`, `RANDARRAY`,
-   `NOW`, `TODAY`, `OFFSET`, `INDIRECT`, marked at compile time on
-   `formula.Program.Volatile`), or when the workbook has array/spill/CSE
-   footprints (`arraySeen`, `spills`, `arrayRects`); otherwise only the closure
-   is scheduled. A closure that covers every formula reuses the cached full
-   graph/schedule.
+   name/table/locale/clock/seed/style/iterative/precision/pivot changes,
+   undo/redo, and array-formula edits set `dirtyAll`. A lazily built reverse
+   precedence index (`engine/dirty.go`) maps cells to formula readers through
+   direct refs, ranges bucketed by 64×64 tile, structured table references,
+   bare table names, recursively expanded defined names, and lambda bodies; it
+   also records spill/CSE/data-table footprint readers and owners (editing a
+   cell inside a CSE footprint or data-table body dirties the overwriting
+   anchor/corner formula, inner formula cells are included when an anchor
+   rewrites its rectangle, and overlapping CSE anchors are retried together),
+   data-table row/column margin reads attached to the corner formula,
+   blocked-spill anchors (retried in every dirty closure like volatile cells so
+   a new first blocker is discovered), and volatile formula
+   readers (`RAND`, `RANDBETWEEN`, `RANDARRAY`, `NOW`, `TODAY`, `OFFSET`,
+   `INDIRECT`, marked at compile time on `formula.Program.Volatile` and
+   propagated through referenced names and lambda bodies). The dirty closure
+   walks readers transitively, expands spill/CSE/data-table footprints, and
+   always marks volatile formula readers dirty (volatile/dynamic results still
+   converge through extra passes). Only an explicit `dirtyAll` state schedules
+   a **full** workbook wave; otherwise only the closure is scheduled, evaluated
+   in the full static schedule's task order (filtered to dirty nodes) so
+   overlapping footprints match cold recalculation. A closure that covers every
+   formula reuses the cached full graph/schedule.
 2. Snapshot pre-calculation values of the scheduled formula cells (and current
    spill/CSE rects) for rollback and patch diffing.
 3. Increment the workbook epoch, stamp the interner epoch, and sweep
@@ -1186,10 +1212,12 @@ Calculation details:
      corner formula through an overlay evaluator with the row/column margin
      values substituted into `RowInput`/`ColInput`; recursive formula
      dependencies are evaluated against the same overlay. Body changes trigger
-     follow-up passes, and formula cells reading a body gain dynamic dependency
-     edges to the corner formula so they order after table updates.
-     `CalcAutoExceptTables` automatic waves skip table bodies (leaving them
-     stale); `RecalculateTables` and explicit `Calculate` refresh them.
+     follow-up passes, formula cells reading a body gain dynamic dependency
+     edges to the corner formula, and the corner formula's reader record includes
+     the table's row/column margin ranges so margin edits dirty the corner and
+     body. `CalcAutoExceptTables` automatic waves skip table bodies (leaving
+     them stale until `tablesDirty` is flushed); `RecalculateTables` and
+     explicit `Calculate` refresh them.
    - Formula cells reading spilled or CSE cells gain dynamic dependency edges
      to the anchor so later passes order them correctly.
    - **Cyclic SCCs in iterative mode** iterate members in sorted coordinate
@@ -1201,8 +1229,18 @@ Calculation details:
    finish in one pass; cyclic dynamic edges are zeroed (non-iterative) or
    iterated and preserved across passes. Spill anchors are recomputed each pass,
    clearing stale ghosts when the footprint shrinks or the result becomes
-   scalar. A partial wave that starts producing an array/spill footprint rolls
-   back and reruns as a full wave.
+   scalar. A partial wave that creates, grows, or removes an array/spill/CSE
+   footprint rolls back and retries the partial closure with newly affected
+   readers added to the dirty set (falling back to a full dirty wave only after
+   repeated expansion). When footprint metadata changes, the cached reverse
+   precedence index is discarded so later closures see the new reader edges.
+   `CalcAutoExceptTables` auto-waves set `tablesDirty` when table bodies were
+   deferred; the next explicit `Calculate` or `RecalculateTables` flushes it.
+   Partial waves reuse the full static schedule filtered to their dirty nodes,
+   and dynamic-edge schedule rebuilds order independent nodes by their full
+   static-schedule rank, preserving task/cell order relative to cold
+   recalculation even when overlapping CSE footprints or cyclic SCCs reorder
+   dependencies.
 7. Normalize top-level `TypeOmitted` to empty and `-0.0` to `0`, round numeric
    inputs/results/spill ghosts through `format.RoundToFormat` when
    `PrecisionAsDisplayed` is enabled, diff final values (including spill ghosts,
@@ -1223,7 +1261,7 @@ from mutation commits, `Get`/`PublishSnapshot`, or closing the outermost
 `skipTables` so data-table bodies are deferred until `RecalculateTables` or an
 explicit `Calculate`. Manual mode runs it only from `Calculate`,
 `CalculateContext`, or `RecalculateTables`. A repeat `Calculate` with no
-pending dirty work (and no full-fallback state) increments the epoch, records
+pending dirty work (and no deferred table work) increments the epoch, records
 zero dirty/evaluation counts, and publishes without evaluating formulas. Every
 wave records `Patch`/`RecalcPatch` metadata (`SchemaVersion`, `Epoch`,
 `DurationNs`, `DirtyCount`, `EvalCount`, sorted `Cells`) and `EngineStats`
@@ -1261,8 +1299,10 @@ Structural edits, copy/paste, undo/redo, what-if, persistence:
   selected aspects of a rectangle to a destination top-left: `Values`,
   `Formulas` (relative/absolute translation), `Formats`, `ColumnWidths`,
   `Transpose`, and `SkipBlanks`, with presets `PasteAll`, `PasteValues`,
-  `PasteFormats`, `PasteFormulas`. Records one `Paste` undo command;
-  transposing cells that contain formulas returns an error.
+  `PasteFormats`, `PasteFormulas`. Records one `Paste` undo command.
+  `Transpose` with `Formulas` rewrites relative references across swapped
+  row/column axes (`formula.TransposeFormula`), transposing range and whole
+  row/column orientation while keeping absolute references fixed.
 - `ClearContents(sheet, r1, c1, r2, c2) error` — clears values, formulas, rich
   text, and spill/CSE footprints while preserving styles (`Clear` command).
 - `ClearFormats(sheet, r1, c1, r2, c2) error` — removes cell styles while
@@ -1313,18 +1353,23 @@ What-if data tables and scenarios:
   immediately left of the body are substituted into `ColInput`.
 - `SetDataTable(DataTable) error`, `DeleteDataTable(formula) bool`,
   `DataTables() []DataTable` manage table metadata; bodies recompute on every
-  calculation wave (and round-trip through `.calcbin`). `SetArrayFormula` with
+  calculation wave and round-trip through `.calcbin` and OOXML
+  `<f t="dataTable">` (top-left body cell carries `ref`, `dt2D`/`dtr`, and
+  `r1`/`r2` input cells). `SetArrayFormula` with
   a `=TABLE(...)` text infers the corner formula and input cells from the
   margin layout. `CalcAutoExceptTables` auto-waves defer table bodies until
   `RecalculateTables` or an explicit `Calculate`; readers of table bodies gain
-  dynamic dependencies and are re-evaluated on the following pass.
-- `ScenarioInput{Coord, Value}`, `Scenario{Name, Inputs}`,
-  `ScenarioResult{Name, Outputs}` support named what-if scenarios:
-  `SetScenario`, `DeleteScenario`, `Scenario(name)`, `Scenarios()` manage stored
-  scenarios; `EvaluateScenario(inputs, outputs)` and
+  dynamic dependencies and are re-evaluated on the following pass, and reader
+  margin ranges dirty the corner formula.
+- `ScenarioInput{Coord, Value}`, `Scenario{Name, Inputs, Comment, User,
+  Locked, Hidden}`, `ScenarioResult{Name, Outputs}` support named what-if
+  scenarios: `SetScenario`, `DeleteScenario`, `Scenario(name)`, `Scenarios()`
+  manage stored scenarios; `EvaluateScenario(inputs, outputs)` and
   `ApplyScenario(name, outputs)` evaluate temporarily on a copy-on-write state
   and restore the workbook; `EvaluateScenarios(scenarios, outputs)` evaluates
-  several scenarios in order against the same base state.
+  several scenarios in order against the same base state. Scenarios persist
+  through `.calcbin` and OOXML worksheet `<scenarios>`/`<scenario>`/
+  `<inputCells>` blocks (including `comment`, `user`, `locked`, `hidden`).
 
 Display formatting, diagnostics, and file metadata:
 
@@ -1396,6 +1441,23 @@ Table rules:
   ordering, including implicit/this-row references in table formulas.
 - Table metadata round-trips through `.xlsx` table parts.
 
+Pivot models (read-only, for `GETPIVOTDATA`):
+
+- `PivotTable{Name, Sheet, R1, C1, R2, C2, Fields, RowFields, ColFields,
+  DataFields, Records}` — `DataFields` select value fields with an optional
+  `Aggregation` (default `sum`; empty `Name` falls back to the source field
+  name); `Records` hold cached source rows as field→value maps.
+- `SetPivotTable(PivotTable) error` — validates the name, sheet, bounds,
+  data fields, and record values, then replaces/registers the table and
+  recalculates; `DeletePivotTable(name) bool`.
+- `PivotTable(name) (PivotTable, bool)` (case-insensitive) and
+  `PivotTables() []PivotTable` (sorted); `Snapshot.PivotTable(name)` and
+  `Snapshot.Pivots`.
+- `GETPIVOTDATA` resolves through an internal `formula.PivotResolver` wired
+  into calculation VMs (`formula.VM.SetPivots`). Pivot tables are loaded from
+  `.xlsx` pivot caches/definitions on read and persisted in `.calcbin`; the
+  model never recalculates or rewrites pivot table output cells.
+
 Date, clock, random seed, locale:
 
 - `SetDate1904(bool)`, `Date1904() bool`
@@ -1435,6 +1497,27 @@ Styles, layout, visibility, and protection:
 - `SetWorkbookStructureProtected(on bool)`,
   `WorkbookStructureProtected() bool` — blocks `AddSheet`/`DeleteSheet` with
   `ErrWorkbookProtected`.
+- `SheetProtectionOptions{Objects, Scenarios, FormatCells, FormatColumns,
+  FormatRows, InsertColumns, InsertRows, InsertHyperlinks, DeleteColumns,
+  DeleteRows, SelectLockedCells, SelectUnlockedCells, Sort, AutoFilter,
+  PivotTables}` — per-permission protection flags mirroring OOXML
+  prohibitions (a true flag prohibits that action).
+  `DefaultSheetProtectionOptions()` returns Excel's defaults (all edit
+  prohibitions true except `Objects`, `Scenarios`, `SelectLockedCells`, and
+  `SelectUnlockedCells`).
+  `SetSheetProtectionOptions(sheet, *SheetProtectionOptions) error` stores
+  options (nil clears them); `SheetProtectionOptions(sheet)` and
+  `Snapshot.SheetProtectionOptions(sheet)` return a copy or nil.
+- `SetWorkbookProtectionOptions(lockStructure, lockWindows, lockRevision bool)`
+  and `WorkbookProtectionOptions() (structure, windows, revision bool)`;
+  `Snapshot.LockWindows`/`LockRevision` expose the non-structure flags.
+- Protection password helpers: `PasswordHash{Password, AlgorithmName,
+  HashValue, SaltValue, SpinCount}`, `LegacyPasswordHash`,
+  `PasswordHash.Verify`, `SetSheetProtectionPassword` /
+  `SetSheetProtectionHash` / `VerifySheetPassword` /
+  `SheetProtectionHash` (workbook and snapshot), and
+  `SetWorkbookStructurePassword` / `SetWorkbookStructureHash` /
+  `VerifyWorkbookStructurePassword` / `WorkbookStructureHash`.
 
 Strings:
 
@@ -1463,12 +1546,17 @@ Strings:
 - `Display(coord)` / `DisplayWithOptions(coord, format.DisplayOptions)` —
   formatted display text plus structured format metadata.
 - `DataTables` exposes installed what-if data tables by corner formula.
+- `PivotTable(name) (PivotTable, bool)` and `Pivots` expose pivot models for
+  `GETPIVOTDATA`.
 - `CellStyle(coord) uint32`
 - `NumberFormat(style) string`
 - `Merges(sheet)`, `ColumnWidth`, `RowHeight`, `Freeze`
 - `RowHidden(sheet, row)`, `ColHidden(sheet, col)`, `SheetProtected(sheet)`
-- `Sheets` carries each sheet's `Visibility`; `StructureProtected` reports
-  workbook-structure protection.
+- `SheetProtectionOptions(sheet)` and `SheetProtectionHash(sheet)` return the
+  sheet's modeled options/hash.
+- `Sheets` carries each sheet's `Visibility`; `StructureProtected`,
+  `LockWindows`, `LockRevision`, and `WorkbookStructureHash()` report
+  workbook-level protection state.
 - `Spills` / `ArrayRefs` maps expose active spill and array-formula footprints.
 
 Snapshots are copy-on-write: writers clone the tile map on mutation, and the
@@ -1576,6 +1664,16 @@ Entry points:
 - `<definedNames>` with workbook and sheet-local scope (`localSheetId`).
 - Table definitions (`<tableParts>`, worksheet relationship parts, and
   `xl/tables/*.xml`) with name, range, header/totals rows, and column names.
+- OOXML what-if data tables: `<f t="dataTable">` (`ref`, `dt2D`, `dtr`,
+  `r1`, `r2`) on the body top-left cell maps to engine `DataTable` metadata
+  (corner formula and row/column input cells) and is written back on save.
+- Named scenarios: worksheet `<scenarios>`/`<scenario>`/`<inputCells>` blocks
+  (name, locked/hidden, user, comment, typed input values) map to engine
+  `Scenario` metadata and are written back in OOXML schema order.
+- Pivot table models: workbook `<pivotCaches>` definitions/records and
+  worksheet pivot-table definitions (via workbook/sheet relationships) are
+  loaded into read-only engine `PivotTable` models for `GETPIVOTDATA`; pivot
+  parts themselves are still passed through verbatim via `PackageExtras`.
 - `xl/styles.xml` (preserved verbatim on write).
 - Per-cell style indices (`s` attribute).
 - Number-format codes per style index (custom `numFmt` plus built-in ids).
@@ -1588,7 +1686,18 @@ Entry points:
 - Sheet visibility (`<sheet state="hidden"|"veryHidden">`).
 - Frozen panes (`<pane state="frozen">`).
 - Sheet and workbook protection flags (`<sheetProtection sheet="1"/>`,
-  `<workbookProtection lockStructure="1"/>`); password hashes are not modeled.
+  `<workbookProtection lockStructure="1"/>`) plus per-permission sheet
+  prohibitions (`objects`, `scenarios`, `formatCells`, `formatColumns`,
+  `formatRows`, `insertColumns`, `insertRows`, `insertHyperlinks`,
+  `deleteColumns`, `deleteRows`, `selectLockedCells`, `selectUnlockedCells`,
+  `sort`, `autoFilter`, `pivotTables` mapped to `SheetProtectionOptions`) and
+  workbook `lockWindows`/`lockRevision` flags; legacy 16-bit hashes
+  (`password`/`workbookPassword`) and modern algorithm/salt/spin hashes
+  (`algorithmName`/`hashValue`/`saltValue`/`spinCount` and workbook-prefixed
+  equivalents); `PasswordHash.Verify`, `SetSheetProtectionPassword`/
+  `SetSheetProtectionHash`/`VerifySheetPassword`, and
+  `SetWorkbookStructurePassword`/`SetWorkbookStructureHash`/
+  `VerifyWorkbookStructurePassword` model and verify them.
 - OOXML text escaping: `_xHHHH_` escape sequences (including `_x005F_`
   literal-underscore escaping) are decoded on read and encoded on write for
   shared strings, inline strings, `t="str"` results, formulas, and defined
@@ -1637,8 +1746,14 @@ Entry points:
 ### 11.3 Not handled
 
 - 3D references across sheets.
-- OOXML data-table parts (`<f t="dataTable">`) are not converted into engine
-  `DataTable` metadata; body cells round-trip as values.
+- Pivot output editing/refresh: pivot caches/definitions become read-only
+  models for `GETPIVOTDATA` and pivot parts pass through verbatim, but pivot
+  layout/field editing, refresh, calculated fields, and rendered pivot/chart
+  output are not handled.
+- Per-sheet scenario groups in `.xlsx` are limited to inputs on that sheet,
+  while `.calcbin` preserves cross-sheet scenario inputs. Data-table
+  formulas round-trip as metadata and are recomputed by the engine, not by
+  Excel-specific array semantics.
 - Authoring brand-new styles.
 - Hidden rows/columns and outline levels.
 - Table styles, filter/sort state, and other table metadata beyond the
@@ -1830,7 +1945,7 @@ casing use the active `InputLocale`.
 
 ### 14.1 Test suite
 
-- **352** Go test functions across **92** `_test.go` files.
+- **368** Go test functions across **102** `_test.go` files.
 - Packages covered: `cell`, `columnar`, `engine`, `formula`, `intern`,
   `pkg/format`, `storage`, `xlsx`, plus `tools/benchsignoff`.
 - Commands: `go test ./...`, `go test -race ./...`.
@@ -1946,7 +2061,7 @@ a new function family needs a fixture file, not runner changes.
 | `AGENTS.md` | graphify knowledge-graph usage rules |
 | `CHANGELOG.md` | Keep-a-Changelog history |
 | `VERSIONING.md` | SemVer policy and release checklist |
-| `VERSION` | Current version (`1.4.1`) |
+| `VERSION` | Current version (`1.5.0`) |
 
 ### 15.2 Architecture decisions (ADRs)
 
@@ -2008,7 +2123,7 @@ graphify update .        # after code changes
 | v3 — dynamic arrays & modern Excel | `1.2.0` |
 | v4 — concurrency & performance | `1.3.0` |
 | v5 — file fidelity, structure & what-if | `1.4.0` |
-| Production hardening | `1.5.0` |
+| Production hardening | `1.5.0` (released 2026-12-19) |
 
 ### 16.3 Roadmap themes
 
@@ -2044,6 +2159,11 @@ corpus round-trips, benchmark targets.
 
 ### 16.4 Current status
 
+- Released `1.5.0` (2026-12-19): Production Readiness hardening sign-off
+  (Production Readiness Blockers green under `-race`, golden/corpus
+  round-trips, 33/33 desktop Excel reopen on Excel 16.0 build 20625, pinned
+  `GOMAXPROCS=6` multi-trial benchmarks, `FuzzFormulaEngine` hardening), plus
+  the post-1.4.1 gap-closure/follow-up work below.
 - Released `1.4.1` (2026-12-18): Excel desktop-VM golden oracle
   (`tools/oracle`), all 648 golden cases regenerated as Excel 16.0 build 20625
   ground truth, and oracle-surfaced parity fixes (`POWER(0,0)` → `#NUM!`;
@@ -2158,9 +2278,9 @@ corpus round-trips, benchmark targets.
   cached tile/segment readers, and expanded the LibreOffice differential-smoke
   golden corpus to 648 cases across 14 fixtures (`TestGoldenCorpusSize`
   enforces the 500+ gate) while adding 21 math/stat/lookup functions and
-  `YEARFRAC`/`LEFT`/`RIGHT`/`INDEX` parity fixes. The registered function
-  count is 245; the test suite has 341 Go test functions across 88 `_test.go`
-  files, 5 fuzz targets, and 12 benchmarks. A 21-file Apache POI real-world
+  `YEARFRAC`/`LEFT`/`RIGHT`/`INDEX` parity fixes. At that stage the registered
+  function count was 245; the test suite had 341 Go test functions across 88
+  `_test.go` files, 5 fuzz targets, and 12 benchmarks. A 21-file Apache POI real-world
   `.xlsx` corpus under `xlsx/testdata/corpus_real/` (`SOURCES.json`) exercises
   charts/chart sheets, pivot tables, tables, comments, validations, shared
   formulas, Unicode sheet names, and dynamic arrays; round-trip parity fixes
@@ -2171,8 +2291,15 @@ corpus round-trips, benchmark targets.
   round-tripped as Excel-compatible `t="array"` cells with cached `#VALUE!`).
   `tools/oracle/reopen.sh` opens all 33 exported corpus workbooks in desktop
   Excel without repair (33/33 clean on Excel 16.0 build 20625).
-- The current release is `1.4.1`; the Prod-ready hardening gate (`1.5.0`) is
-  pending, and incompatible public API changes move to `2.0.0`.
+- Post-1.4.1 work shipped in `1.5.0` closes documented gaps and follow-ups:
+  formula transposition on paste, OOXML data-table and scenario persistence,
+  legacy and modern protection password hashes, per-permission protection
+  options and workbook lock flags, read-only pivot table models with
+  `GETPIVOTDATA` and `.xlsx` pivot-cache loading, and incremental
+  recalculation for volatile, dynamic, spill, CSE, and data-table workbooks
+  without full-wave fallback.
+- The current release is `1.5.0` (Production Readiness hardening complete);
+  incompatible public API changes move to `2.0.0`.
 
 ---
 
@@ -2229,7 +2356,9 @@ Current documented gaps:
   the end of every wave; previous snapshots stay immutable through CoW.
   OpenTelemetry span export remains deferred because the module keeps zero
   third-party dependencies (telemetry is exposed through `EngineStats`/
-  `RecalcPatch`). §12.2 latency targets on the 16-thread/16 GB dev box:
+  `RecalcPatch`). Historical §12.2 latency measurements on the 8-core/16-thread
+  16 GB dev box at `GOMAXPROCS=8` (the Prod-ready gate is now 6-core/14 GB at
+  `GOMAXPROCS=6`):
   `BenchmarkLinearChain_100k` ~19–21 ms (<25 ms), `BenchmarkFanOut_100k`
   ~11–12 ms (<20 ms), `BenchmarkColumnarSum_1M` ~1.2 ms (<5 ms), and
   `BenchmarkCancellationLatency` ~11–43 µs; dense 1M-cell live heap is
@@ -2247,13 +2376,21 @@ Current documented gaps:
   corpus under `xlsx/testdata/corpus_real/` (21 files with `SOURCES.json`) runs
   two-pass round-trip idempotence, and all 33 exported corpus workbooks reopen
   cleanly in desktop Excel via `tools/oracle/reopen.sh`.
-- Incremental recalculation applies only to workbooks without volatile/dynamic
-  formulas (`RAND`, `RANDBETWEEN`, `RANDARRAY`, `NOW`, `TODAY`, `OFFSET`,
-  `INDIRECT`) or array/spill/CSE footprints; those workbooks take a full wave.
-  Dirty propagation is conservative through the reverse precedence index (every
-  reader of a changed cell is reevaluated, even when its result is unchanged).
-  `CalcAutoExceptTables` matches `CalcAuto` until `{=TABLE(...)}` data tables
-  exist; `RecalculateTables` runs a full dirty wave.
+- Incremental recalculation schedules only the dirty closure, including
+  volatile/dynamic formulas (`RAND`, `RANDBETWEEN`, `RANDARRAY`, `NOW`,
+  `TODAY`, `OFFSET`, `INDIRECT`; always reseeded each wave), blocked spill
+  anchors (retried every dirty closure), array/spill/CSE footprint
+  readers/owners and inner formula cells, and data-table margins/bodies; only
+  explicit dirty-all edits (structural changes, pivot/protection/persistence
+  changes, undo/redo, and similar) take a full wave. Dirty propagation is
+  conservative through the reverse precedence index (every reader of a changed
+  cell is reevaluated, even when its result is unchanged). Partial waves reuse
+  the full static schedule's task order filtered to dirty nodes so overlapping
+  footprints and cyclic SCCs keep cold parity; waves that create or grow
+  spill/array footprints roll back and retry with newly affected readers added.
+  `CalcAutoExceptTables` auto-waves defer data-table bodies until
+  `RecalculateTables` or an explicit `Calculate`, and `RecalculateTables`
+  flushes pending dirty work and deferred tables.
 - `PrecisionAsDisplayed` rounds numeric values committed while enabled to the
   fixed decimal precision of numeric formats (accounting for percent and
   trailing-comma scale). General, date/time, fraction, and scientific patterns
@@ -2298,11 +2435,21 @@ Current documented gaps:
   supported; hidden rows/columns are modeled, while outline levels are not.
 - Row heights round-trip for rows that contain cells or explicit row-height
   metadata (including rows with no cells).
-- `PasteSpecial` transpose rejects cells containing formulas (values/formats
-  transpose freely). Protection flags are boolean enforcement only; Excel
-  password hashes and per-permission protection options are not modeled, and
+- `PasteSpecial` transpose rewrites relative formula references across swapped
+  axes; absolute references stay fixed. Sheet protection models OOXML
+  permission prohibitions (`SheetProtectionOptions`, `DefaultSheetProtectionOptions`),
+  workbook `lockStructure`/`lockWindows`/`lockRevision`, and legacy/modern
+  password hashes; they round-trip through `.xlsx` and `.calcbin` and verify
+  headlessly. Permission flags are metadata only (the engine still blocks
+  content/formula/style/structural edits whenever the sheet is protected and
+  workbook structure edits whenever structure protection is on), and
   protection metadata APIs remain editable while content/format/structure edits
   are blocked.
+- Pivot tables are read-only models for `GETPIVOTDATA`: pivot caches and
+  definitions load from `.xlsx` and persist in `.calcbin`, but pivot refresh,
+  layout/field editing, calculated fields, and writing pivot outputs or charts
+  are not implemented. `GETPIVOTDATA` aggregates cached records filtered by the
+  requested field/item pairs rather than reading rendered pivot cells.
 - `.xlsx` read expands shared formulas into ordinary formulas; write emits
   size-gated `t="shared"` master/slave groups when translated runs are
   equivalent and shrink the file, otherwise ordinary formulas. Unknown parts,
@@ -2340,17 +2487,20 @@ Current documented gaps:
   shifts with edited rows/columns, and tables whose geometry becomes invalid
   are dropped.
 - Data tables evaluate stored 1D/2D layouts and `SetArrayFormula` `=TABLE(...)`
-  markers; OOXML `<f t="dataTable">` read/write is not modeled (body cells
-  round-trip as values in `.xlsx`), table-formula text is not exposed through
-  `FormulaText`, and editing a body cell is overwritten on the next calculation.
-  Named scenarios are stored in memory but are not serialized by `.calcbin` or
-  `.xlsx`.
+  markers; OOXML `<f t="dataTable">` read/write round-trips through `.xlsx`,
+  table-formula text is not exposed through `FormulaText`, and editing a body
+  cell is overwritten on the next calculation. Named scenarios round-trip
+  through `.calcbin` and `.xlsx` `<scenarios>` blocks; per-sheet `.xlsx`
+  scenario groups cover inputs on that sheet, while `.calcbin` preserves
+  cross-sheet inputs.
 - Goal seek uses Brent's method and defaults to 100 iterations and 1e-7
   tolerance; `GoalSeekWithOptions` exposes tolerance, iteration, expansion, and
   explicit bracket controls.
 - `.calcbin` serializes cells, formulas, styles, layout metadata, names,
-  tables, spills/CSE footprints, data tables, settings, and package extras; it
-  does not persist compiled-program caches across format versions and rejects
+  tables, spills/CSE footprints, data tables, scenarios, pivot models,
+  protection options/workbook lock flags, password hashes, settings, and
+  package extras; it does not persist compiled-program caches across format
+  versions and rejects
   incompatible `FuncTableHash`/layout versions instead of falling back
   automatically.
 - Undo history is in-memory per workbook; single-cell edits use sparse deltas
@@ -2460,7 +2610,7 @@ Current documented gaps:
   `TestRichTextMetadataLifecycle`, `TestCalcBinOpaqueAndRichRoundTrip`
 - `engine/v5_ux1_test.go`: `TestIncrementalDirtyClosureMatchesColdRecalc`,
   `TestIncrementalDefinedNameAndFormulaRewire`,
-  `TestVolatileAndDynamicFormulasForceFullRecalc`,
+  `TestVolatileAndDynamicFormulasIncremental`,
   `TestDynamicArraySpillInvalidation`, `TestCalcModesManualAutoAndBatch`,
   `TestPrecisionAsDisplayedRounding`, `TestCalcBinPrecisionRoundTrip`
 - `engine/v5_ux2_test.go`: `TestPasteSpecialOptions`,

@@ -44,6 +44,7 @@ type wbState struct {
 	sheetMeta          map[uint16]SheetMeta
 	names              map[string]*nameEntry
 	tables             map[string]Table
+	pivots             map[string]PivotTable
 	stylesXML          []byte
 	styleFormats       []string
 	sheets             []Sheet
@@ -65,6 +66,9 @@ type wbState struct {
 	workers            int
 	extras             packageExtras
 	structureProtected bool
+	structureHash      PasswordHash
+	lockWindows        bool
+	lockRevision       bool
 }
 
 func (wb *Workbook) captureStateLocked() *wbState {
@@ -105,6 +109,10 @@ func (wb *Workbook) captureStateLocked() *wbState {
 	tables := make(map[string]Table, len(wb.tables))
 	for k, v := range wb.tables {
 		tables[k] = v
+	}
+	pivots := make(map[string]PivotTable, len(wb.pivots))
+	for k, v := range wb.pivots {
+		pivots[k] = v.clone()
 	}
 	programs := make(map[progKey]*formula.Program, len(wb.programs))
 	for k, v := range wb.programs {
@@ -151,6 +159,7 @@ func (wb *Workbook) captureStateLocked() *wbState {
 		sheetMeta:          sheetMeta,
 		names:              names,
 		tables:             tables,
+		pivots:             pivots,
 		stylesXML:          wb.stylesXML,
 		styleFormats:       append([]string(nil), wb.styleFormats...),
 		sheets:             append([]Sheet(nil), wb.sheets...),
@@ -172,6 +181,9 @@ func (wb *Workbook) captureStateLocked() *wbState {
 		workers:            wb.workers,
 		extras:             wb.extras.clone(),
 		structureProtected: wb.structureProtected,
+		structureHash:      wb.structureHash,
+		lockWindows:        wb.lockWindows,
+		lockRevision:       wb.lockRevision,
 	}
 }
 
@@ -220,6 +232,11 @@ func (wb *Workbook) restoreStateLocked(st *wbState) {
 		tables[k] = v
 	}
 	wb.tables = tables
+	pivots := make(map[string]PivotTable, len(st.pivots))
+	for k, v := range st.pivots {
+		pivots[k] = v.clone()
+	}
+	wb.pivots = pivots
 	wb.stylesXML = st.stylesXML
 	wb.styleFormats = append([]string(nil), st.styleFormats...)
 	wb.sheets = append([]Sheet(nil), st.sheets...)
@@ -282,6 +299,9 @@ func (wb *Workbook) restoreStateLocked(st *wbState) {
 	wb.workers = st.workers
 	wb.extras = st.extras.clone()
 	wb.structureProtected = st.structureProtected
+	wb.structureHash = st.structureHash
+	wb.lockWindows = st.lockWindows
+	wb.lockRevision = st.lockRevision
 	wb.markAllDirtyLocked()
 	wb.invalidateGraphLocked()
 }

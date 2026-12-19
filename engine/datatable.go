@@ -122,6 +122,7 @@ func (wb *Workbook) setDataTableLocked(dt DataTable) error {
 		}
 	}
 	wb.dataTables[dt.Formula] = dt.clone()
+	wb.depIndex = nil // data table margin dependencies are embedded in the index
 	wb.markAllDirtyLocked()
 	return nil
 }
@@ -160,6 +161,7 @@ func (wb *Workbook) DeleteDataTable(formulaCoord cell.Coord) bool {
 	}
 	pre := wb.beginFullEditLocked()
 	delete(wb.dataTables, formulaCoord)
+	wb.depIndex = nil
 	for r := dt.R1; r <= dt.R2; r++ {
 		for c := dt.C1; c <= dt.C2; c++ {
 			coord := cell.MakeCoord(formulaCoord.Sheet(), r, c)

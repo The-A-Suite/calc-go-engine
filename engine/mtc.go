@@ -184,6 +184,7 @@ func (wb *Workbook) newCalcVMWithSource(ctx context.Context, waveNow time.Time, 
 	vm.SetDateSystem(wb.dateSystemLocked())
 	vm.SetNames(nameSource{wb})
 	vm.SetTables(tableSource{wb})
+	vm.SetPivots(pivotSource{wb})
 	if mr, ok := src.(formula.MetaResolver); ok {
 		vm.SetMeta(mr)
 	} else {
@@ -265,7 +266,6 @@ func (wb *Workbook) applyStagedLocked(anchor cell.Coord, s stagedResult) {
 		}
 	}
 	if s.isArray {
-		wb.arraySeen = true
 		wb.commitArrayLocked(anchor, s.rows, s.cols, s.data)
 		return
 	}
@@ -342,6 +342,23 @@ func (wb *Workbook) fillScheduleProgramsLocked(tasks []passTask) error {
 
 // buildPassTasks turns an SCC decomposition into ordered evaluation tasks.
 func buildPassTasks(nodes []cell.Coord, adj map[cell.Coord][]cell.Coord, comps [][]cell.Coord) ([]passTask, error) {
+	return buildPassTasksWithRank(nodes, adj, comps, nil)
+}
+
+// buildPassTasksWithRank is buildPassTasks with an optional static-schedule
+// rank map used to order independent cells consistently with the full static
+// schedule during partial waves.
+func buildPassTasksWithRank(nodes []cell.Coord, adj map[cell.Coord][]cell.Coord, comps [][]cell.Coord, rank map[cell.Coord]int) ([]passTask, error) {
+	less := func(a, b cell.Coord) bool {
+		if rank != nil {
+			ra, oka := rank[a]
+			rb, okb := rank[b]
+			if oka && okb && ra != rb {
+				return ra < rb
+			}
+		}
+		return a < b
+	}
 	compID := make(map[cell.Coord]int, len(nodes))
 	for i, comp := range comps {
 		for _, c := range comp {
@@ -398,7 +415,7 @@ func buildPassTasks(nodes []cell.Coord, adj map[cell.Coord][]cell.Coord, comps [
 			layer := readyAcyc
 			readyAcyc = nil
 			if len(layer) > 1 {
-				sort.Slice(layer, func(i, j int) bool { return layer[i] < layer[j] })
+				sort.Slice(layer, func(i, j int) bool { return less(layer[i], layer[j]) })
 			}
 			tasks = append(tasks, passTask{layer: layer})
 			for _, c := range layer {
@@ -415,7 +432,7 @@ func buildPassTasks(nodes []cell.Coord, adj map[cell.Coord][]cell.Coord, comps [
 		if len(readyCyc) > 0 {
 			if len(readyCyc) > 1 {
 				sort.Slice(readyCyc, func(a, b int) bool {
-					return comps[readyCyc[a]][0] < comps[readyCyc[b]][0]
+					return less(comps[readyCyc[a]][0], comps[readyCyc[b]][0])
 				})
 			}
 			i := readyCyc[0]
@@ -463,13 +480,65 @@ func mergeSmallLayers(tasks []passTask) []passTask {
 	return out
 }
 
+// filterPassTasks restricts a full static schedule to the given node set,
+// preserving the full schedule's task and cell ordering.
+func filterPassTasks(tasks []passTask, nodeSet map[cell.Coord]struct{}) []passTask {
+	out := make([]passTask, 0, len(tasks))
+	for _, t := range tasks {
+		if t.layer != nil {
+			layer := make([]cell.Coord, 0, len(t.layer))
+			for _, c := range t.layer {
+				if _, ok := nodeSet[c]; ok {
+					layer = append(layer, c)
+				}
+			}
+			if len(layer) > 0 {
+				out = append(out, passTask{layer: layer, sequential: t.sequential})
+			}
+			continue
+		}
+		cyclic := make([]cell.Coord, 0, len(t.cyclic))
+		for _, c := range t.cyclic {
+			if _, ok := nodeSet[c]; ok {
+				cyclic = append(cyclic, c)
+			}
+		}
+		if len(cyclic) > 0 {
+			out = append(out, passTask{cyclic: cyclic})
+		}
+	}
+	return out
+}
+
+// partialScheduleRank maps each formula to its position in the full static
+// schedule so partial waves can preserve relative ordering when rebuilding
+// tasks for dynamic edges.
+func partialScheduleRank(tasks []passTask) map[cell.Coord]int {
+	rank := make(map[cell.Coord]int)
+	pos := 0
+	for _, t := range tasks {
+		if t.layer != nil {
+			for _, c := range t.layer {
+				rank[c] = pos
+				pos++
+			}
+			continue
+		}
+		for _, c := range t.cyclic {
+			rank[c] = pos
+			pos++
+		}
+	}
+	return rank
+}
+
 // runPassLocked executes one evaluation pass over the condensed component DAG.
 // Uses the cached static schedule when no dynamic edges are merged.
-func (wb *Workbook) runPassLocked(ctx context.Context, nodes []cell.Coord, adj map[cell.Coord][]cell.Coord, comps [][]cell.Coord, schedule []passTask, dynamicAdj map[cell.Coord][]cell.Coord, nextDynamic map[cell.Coord][]cell.Coord, mainVM *formula.VM, waveNow time.Time, acct *calcAccounting) error {
+func (wb *Workbook) runPassLocked(ctx context.Context, nodes []cell.Coord, adj map[cell.Coord][]cell.Coord, comps [][]cell.Coord, schedule []passTask, rank map[cell.Coord]int, dynamicAdj map[cell.Coord][]cell.Coord, nextDynamic map[cell.Coord][]cell.Coord, mainVM *formula.VM, waveNow time.Time, acct *calcAccounting) error {
 	tasks := schedule
 	if len(dynamicAdj) > 0 || tasks == nil {
 		var err error
-		tasks, err = buildPassTasks(nodes, adj, comps)
+		tasks, err = buildPassTasksWithRank(nodes, adj, comps, rank)
 		if err != nil {
 			return err
 		}

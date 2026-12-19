@@ -173,15 +173,11 @@ func (wb *Workbook) hasVolatileLocked() bool {
 }
 
 // shouldFullRecalcLocked reports whether incremental evaluation is unsafe and
-// a full workbook wave is required.
+// a full workbook wave is required. Individual volatile/dynamic formulas,
+// array/spill footprints, and data tables are handled incrementally by
+// dirtyClosureLocked; only an explicit dirty-all state forces a full wave.
 func (wb *Workbook) shouldFullRecalcLocked() bool {
-	if wb.dirtyAll {
-		return true
-	}
-	if len(wb.spills) > 0 || len(wb.arrayRects) > 0 || len(wb.dataTables) > 0 || wb.arraySeen {
-		return true
-	}
-	return wb.hasVolatileLocked()
+	return wb.dirtyAll
 }
 
 func (wb *Workbook) skipTablesForAutoLocked() bool {
@@ -208,9 +204,6 @@ func (wb *Workbook) pendingDirtyCountLocked() int {
 	}
 	if len(wb.dirtyCells) == 0 && len(wb.dirtyFormulas) == 0 {
 		return 0
-	}
-	if wb.hasVolatileLocked() || wb.arraySeen || len(wb.spills) > 0 || len(wb.arrayRects) > 0 || len(wb.dataTables) > 0 {
-		return len(wb.formulas)
 	}
 	return wb.dirtyClosureLocked().count
 }
@@ -271,10 +264,56 @@ type depIndex struct {
 	bigRects    []rectReader
 	formulaID   map[cell.Coord]uint32
 	coordByID   []cell.Coord
+	volatileIDs []uint32 // formula reader ids whose programs are volatile
 	volatile    bool
+	owners      []footprintOwner        // formula cells overwritten when a footprint cell is edited
+	inner       map[cell.Coord][]uint32 // formula ids inside a footprint anchor's rectangle
 	stamps      []uint32
 	gen         uint32
 	edges       []refEdge // builder scratch
+}
+
+// footprintOwner associates a CSE array footprint or data-table body with the
+// formula cell that rewrites its contents on the next evaluation.
+type footprintOwner struct {
+	id   uint32
+	rect formula.RangeRect
+}
+
+// programUsesVolatileLocked reports whether prog calls a volatile/dynamic
+// function directly or through referenced defined names / closure bodies.
+func (wb *Workbook) programUsesVolatileLocked(nameSheet uint16, prog *formula.Program, visited map[string]bool) bool {
+	if prog == nil {
+		return false
+	}
+	if prog.Volatile {
+		return true
+	}
+	for _, nr := range prog.Names {
+		target := nameSheet
+		if nr.Sheet >= 0 {
+			target = uint16(nr.Sheet)
+		}
+		_, entry, ok := wb.resolveNameLocked(target, nr.Name)
+		if !ok {
+			continue
+		}
+		if visited[entry.key] {
+			continue
+		}
+		visited[entry.key] = true
+		if wb.programUsesVolatileLocked(entry.contextSheet, entry.prog, visited) {
+			return true
+		}
+	}
+	for i := range prog.Lambdas {
+		if body := prog.Lambdas[i].Body; body != nil {
+			if wb.programUsesVolatileLocked(nameSheet, body, visited) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const maxIndexedRangeTiles = 4096
@@ -306,12 +345,80 @@ func (wb *Workbook) ensureDepIndexLocked() *depIndex {
 		rid := uint32(len(idx.coordByID))
 		idx.formulaID[c] = rid
 		idx.coordByID = append(idx.coordByID, c)
+		if wb.programUsesVolatileLocked(c.Sheet(), prog, make(map[string]bool)) {
+			idx.volatileIDs = append(idx.volatileIDs, rid)
+		}
 		idx.addProgram(wb, rid, c, c.Sheet(), prog, make(map[string]bool))
 	}
 	for _, e := range wb.names {
 		if e.prog != nil && e.prog.Volatile {
 			idx.volatile = true
 		}
+	}
+	// Blocked spill anchors must be retried whenever a dirty closure runs:
+	// any cell inside their would-be footprint can become the new first blocker
+	// (or clear the old one), so re-evaluate them like volatile cells instead
+	// of only tracking the last recorded blocker.
+	for anchor := range wb.spillBlockers {
+		if id, ok := idx.formulaID[anchor]; ok {
+			idx.volatileIDs = append(idx.volatileIDs, id)
+		}
+	}
+	// Data table body results depend on their margin values in addition to the
+	// corner formula's own precedents; associate margin reads with the corner
+	// formula reader so edits dirty the table and its body readers.
+	for _, dt := range wb.dataTables {
+		id, ok := idx.formulaID[dt.Formula]
+		if !ok {
+			continue
+		}
+		sheet := dt.Formula.Sheet()
+		if dt.HasRowInput && dt.R1 > 0 {
+			idx.addRangeReader(formula.RangeRect{
+				Sheet: sheet, R1: dt.R1 - 1, C1: dt.C1,
+				R2: dt.R1 - 1, C2: dt.C2,
+			}, id)
+		}
+		if dt.HasColInput && dt.C1 > 0 {
+			idx.addRangeReader(formula.RangeRect{
+				Sheet: sheet, R1: dt.R1, C1: dt.C1 - 1,
+				R2: dt.R2, C2: dt.C1 - 1,
+			}, id)
+		}
+		// Body cells are overwritten by the next table evaluation, so an edit
+		// inside the body must dirty the corner formula to refresh the table.
+		idx.owners = append(idx.owners, footprintOwner{id: id, rect: dt.bodyRect()})
+	}
+	// CSE array footprint cells are overwritten by the anchor's next
+	// evaluation; editing one must dirty the anchor so incremental waves match
+	// full recalculation.
+	for anchor, rect := range wb.arrayRects {
+		if id, ok := idx.formulaID[anchor]; ok {
+			idx.owners = append(idx.owners, footprintOwner{id: id, rect: rect})
+		}
+	}
+	idx.inner = make(map[cell.Coord][]uint32)
+	addInner := func(anchor cell.Coord, rect formula.RangeRect) {
+		if _, ok := idx.formulaID[anchor]; !ok {
+			return
+		}
+		var inner []uint32
+		for id, c := range idx.coordByID {
+			if coordInRect(c, rect) {
+				if c != anchor {
+					inner = append(inner, uint32(id))
+				}
+			}
+		}
+		if len(inner) > 0 {
+			idx.inner[anchor] = inner
+		}
+	}
+	for anchor, rect := range wb.arrayRects {
+		addInner(anchor, rect)
+	}
+	for _, dt := range wb.dataTables {
+		addInner(dt.Formula, dt.bodyRect())
 	}
 	idx.buildRefIndex()
 	wb.depIndex = idx
@@ -528,7 +635,7 @@ func (wb *Workbook) dirtyClosureLocked() dirtyClosure {
 	if wb.dirtyAll {
 		return dirtyClosure{count: len(wb.formulas)}
 	}
-	if len(wb.dirtyCells) == 0 && len(wb.dirtyFormulas) == 0 {
+	if len(wb.dirtyCells) == 0 && len(wb.dirtyFormulas) == 0 && !wb.hasVolatileLocked() {
 		return dirtyClosure{}
 	}
 	idx := wb.ensureDepIndexLocked()
@@ -553,6 +660,9 @@ func (wb *Workbook) dirtyClosureLocked() dirtyClosure {
 		stamps[id] = gen
 		count++
 		queue = append(queue, id)
+	}
+	for _, id := range idx.volatileIDs {
+		mark(id)
 	}
 	hasTileReaders := len(idx.tileReaders) > 0
 	hasBigRects := len(idx.bigRects) > 0
@@ -607,14 +717,42 @@ func (wb *Workbook) dirtyClosureLocked() dirtyClosure {
 			}
 		}
 	}
-	for c := range wb.dirtyCells {
-		expandCoord(c)
-		if rec, ok := wb.spills[c]; ok {
+	markFootprintReaders := func(x cell.Coord) {
+		if rec, ok := wb.spills[x]; ok {
 			markRectReaders(rec.rect)
 		}
-		if rect, ok := wb.arrayRects[c]; ok {
+		if rect, ok := wb.arrayRects[x]; ok {
 			markRectReaders(rect)
+			// Overlapping CSE footprints overwrite shared cells in schedule
+			// order; dirty the overlapping anchors too so the partial wave
+			// reproduces cold ordering.
+			for other, orect := range wb.arrayRects {
+				if other == x || !rectsIntersect(rect, orect) {
+					continue
+				}
+				if id, ok := idx.formulaID[other]; ok {
+					mark(id)
+				}
+			}
 		}
+		if dt, ok := wb.dataTables[x]; ok {
+			markRectReaders(dt.bodyRect())
+		}
+		for _, innerID := range idx.inner[x] {
+			mark(innerID)
+		}
+	}
+	markFootprintOwners := func(x cell.Coord) {
+		for _, o := range idx.owners {
+			if coordInRect(x, o.rect) {
+				mark(o.id)
+			}
+		}
+	}
+	for c := range wb.dirtyCells {
+		expandCoord(c)
+		markFootprintReaders(c)
+		markFootprintOwners(c)
 	}
 	for c := range wb.dirtyFormulas {
 		if id, ok := idx.formulaID[c]; ok {
@@ -622,17 +760,15 @@ func (wb *Workbook) dirtyClosureLocked() dirtyClosure {
 		} else {
 			expandCoord(c)
 		}
+		markFootprintReaders(c)
+		markFootprintOwners(c)
 	}
 	for i := 0; i < len(queue); i++ {
 		id := queue[i]
 		x := idx.coordByID[id]
 		expandCoord(x)
-		if rec, ok := wb.spills[x]; ok {
-			markRectReaders(rec.rect)
-		}
-		if rect, ok := wb.arrayRects[x]; ok {
-			markRectReaders(rect)
-		}
+		markFootprintReaders(x)
+		markFootprintOwners(x)
 	}
 	wb.closureQueueBuf = queue
 	return dirtyClosure{idx: idx, gen: gen, count: count}

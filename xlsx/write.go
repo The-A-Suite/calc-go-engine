@@ -19,9 +19,10 @@ import (
 )
 
 type outCell struct {
-	coord   cell.Coord
-	val     cell.CellValue
-	formula string
+	coord     cell.Coord
+	val       cell.CellValue
+	formula   string
+	dataTable *engine.DataTable
 }
 
 type tablePlan struct {
@@ -119,6 +120,23 @@ func Marshal(wb *engine.Workbook) ([]byte, error) {
 		if _, ok := perSheet[sh][c]; !ok {
 			perSheet[sh][c] = outCell{coord: c, val: cell.NewEmpty()}
 		}
+	}
+
+	// What-if data tables serialize as <f t="dataTable"> on the body's top-left
+	// cell, with the corner output formula kept as an ordinary formula.
+	for _, dt := range snap.DataTables {
+		sh := dt.Formula.Sheet()
+		if int(sh) >= len(perSheet) {
+			continue
+		}
+		coord := cell.MakeCoord(sh, dt.R1, dt.C1)
+		oc, ok := perSheet[sh][coord]
+		if !ok {
+			oc = outCell{coord: coord, val: snap.CellAt(coord)}
+		}
+		cp := dt
+		oc.dataTable = &cp
+		perSheet[sh][coord] = oc
 	}
 
 	// Dynamic-array spill anchors get XLDAPR metadata records and a cm index so
@@ -363,8 +381,8 @@ func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared
 			needR = true
 		}
 		name := elementLocalName(raw)
-		if name == "sheetProtection" {
-			// Emitted from SheetMeta.Protected.
+		if name == "sheetProtection" || name == "scenarios" {
+			// Emitted from SheetMeta.Protected / Snapshot.Scenarios.
 			continue
 		}
 		order, ok := worksheetChildOrder[name]
@@ -468,8 +486,32 @@ func worksheetXML(snap *engine.Snapshot, sheetID uint16, cells []outCell, shared
 	sd.WriteString(`</sheetData>`)
 	addSeg(worksheetChildOrder["sheetData"], sd.String())
 
-	if meta.Protected {
-		addSeg(worksheetChildOrder["sheetProtection"], `<sheetProtection sheet="1"/>`)
+	if meta.Protected || !meta.ProtectionHash.IsZero() || meta.ProtectionOptions != nil {
+		var sp strings.Builder
+		sp.WriteString(`<sheetProtection`)
+		if meta.Protected {
+			sp.WriteString(` sheet="1"`)
+		}
+		if opts := meta.ProtectionOptions; opts != nil {
+			b1 := func(v bool) string {
+				if v {
+					return "1"
+				}
+				return "0"
+			}
+			fmt.Fprintf(&sp, ` objects="%s" scenarios="%s" formatCells="%s" formatColumns="%s" formatRows="%s" insertColumns="%s" insertRows="%s" insertHyperlinks="%s" deleteColumns="%s" deleteRows="%s" selectLockedCells="%s" selectUnlockedCells="%s" sort="%s" autoFilter="%s" pivotTables="%s"`,
+				b1(opts.Objects), b1(opts.Scenarios), b1(opts.FormatCells), b1(opts.FormatColumns),
+				b1(opts.FormatRows), b1(opts.InsertColumns), b1(opts.InsertRows), b1(opts.InsertHyperlinks),
+				b1(opts.DeleteColumns), b1(opts.DeleteRows), b1(opts.SelectLockedCells),
+				b1(opts.SelectUnlockedCells), b1(opts.Sort), b1(opts.AutoFilter), b1(opts.PivotTables))
+		}
+		appendPasswordHashAttrs(&sp, meta.ProtectionHash,
+			"password", "algorithmName", "hashValue", "saltValue", "spinCount")
+		sp.WriteString(`/>`)
+		addSeg(worksheetChildOrder["sheetProtection"], sp.String())
+	}
+	if sx := scenariosXML(snap, sheetID); sx != "" {
+		addSeg(worksheetChildOrder["scenarios"], sx)
 	}
 	if len(meta.Merges) > 0 {
 		var mb strings.Builder
@@ -631,6 +673,119 @@ func preserveTableXML(t engine.Table, id int, raw []byte) (string, bool) {
 	return s[:idx] + tag + s[end:], true
 }
 
+// appendPasswordHashAttrs emits a protection password hash's OOXML attributes
+// using the element-specific attribute names.
+func appendPasswordHashAttrs(b *strings.Builder, h engine.PasswordHash, legacyAttr, algAttr, hashAttr, saltAttr, spinAttr string) {
+	if h.Password != "" {
+		fmt.Fprintf(b, ` %s="%s"`, legacyAttr, esc(h.Password))
+	}
+	if h.AlgorithmName != "" {
+		fmt.Fprintf(b, ` %s="%s"`, algAttr, esc(h.AlgorithmName))
+	}
+	if h.HashValue != "" {
+		fmt.Fprintf(b, ` %s="%s"`, hashAttr, esc(h.HashValue))
+	}
+	if h.SaltValue != "" {
+		fmt.Fprintf(b, ` %s="%s"`, saltAttr, esc(h.SaltValue))
+	}
+	if h.SpinCount > 0 {
+		fmt.Fprintf(b, ` %s="%d"`, spinAttr, h.SpinCount)
+	}
+}
+
+// scenariosXML emits the worksheet's OOXML <scenarios> block from the engine's
+// named scenarios. Scenarios whose input cells are all on sheetID (or that
+// have no inputs and belong to the first sheet) are written here.
+func scenariosXML(snap *engine.Snapshot, sheetID uint16) string {
+	var b strings.Builder
+	for _, sc := range snap.Scenarios {
+		owner := uint16(0)
+		if len(sc.Inputs) > 0 {
+			owner = sc.Inputs[0].Coord.Sheet()
+			same := true
+			for _, in := range sc.Inputs[1:] {
+				if in.Coord.Sheet() != owner {
+					same = false
+					break
+				}
+			}
+			if !same {
+				continue
+			}
+		}
+		if owner != sheetID {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("<scenarios>")
+		}
+		fmt.Fprintf(&b, `<scenario name="%s"`, esc(encodeOOXMLText(sc.Name)))
+		if sc.Locked {
+			b.WriteString(` locked="1"`)
+		}
+		if sc.Hidden {
+			b.WriteString(` hidden="1"`)
+		}
+		fmt.Fprintf(&b, ` count="%d"`, len(sc.Inputs))
+		if sc.User != "" {
+			fmt.Fprintf(&b, ` user="%s"`, esc(encodeOOXMLText(sc.User)))
+		}
+		if sc.Comment != "" {
+			fmt.Fprintf(&b, ` comment="%s"`, esc(encodeOOXMLText(sc.Comment)))
+		}
+		b.WriteByte('>')
+		for _, in := range sc.Inputs {
+			fmt.Fprintf(&b, `<inputCells r="%s" val="%s"/>`,
+				cellRef(in.Coord), esc(encodeOOXMLText(scenarioValueText(snap, in.Value))))
+		}
+		b.WriteString(`</scenario>`)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	b.WriteString(`</scenarios>`)
+	return b.String()
+}
+
+func scenarioValueText(snap *engine.Snapshot, v cell.CellValue) string {
+	switch v.Type {
+	case cell.TypeNumber:
+		return formatNumber(v.Num)
+	case cell.TypeBool:
+		if v.Bool {
+			return "TRUE"
+		}
+		return "FALSE"
+	case cell.TypeString:
+		return snap.In.Get(v.Handle)
+	case cell.TypeError:
+		return v.Err.Literal()
+	default:
+		return ""
+	}
+}
+
+func cellRef(coord cell.Coord) string {
+	return cell.ColumnName(coord.Col()) + strconv.FormatUint(uint64(coord.Row())+1, 10)
+}
+
+func dataTableFormulaXML(dt engine.DataTable) string {
+	var b strings.Builder
+	b.WriteString(`<f t="dataTable" ref="`)
+	b.WriteString(rangeRef(dt.R1, dt.C1, dt.R2, dt.C2))
+	b.WriteByte('"')
+	switch {
+	case dt.HasRowInput && dt.HasColInput:
+		fmt.Fprintf(&b, ` dt2D="1" dtr="1" r1="%s" r2="%s"`, cellRef(dt.RowInput), cellRef(dt.ColInput))
+	case dt.HasRowInput:
+		fmt.Fprintf(&b, ` dtr="1" r1="%s"`, cellRef(dt.RowInput))
+	case dt.HasColInput:
+		fmt.Fprintf(&b, ` r1="%s"`, cellRef(dt.ColInput))
+	}
+	b.WriteString(`/>`)
+	return b.String()
+}
+
 func rangeRef(r1, c1, r2, c2 uint32) string {
 	first := cell.ColumnName(c1) + strconv.FormatUint(uint64(r1)+1, 10)
 	last := cell.ColumnName(c2) + strconv.FormatUint(uint64(r2)+1, 10)
@@ -648,14 +803,29 @@ func cellXML(snap *engine.Snapshot, oc outCell, cm int, dynErr bool, shared shar
 	val := oc.val
 	var attr, inner string
 
-	if oc.formula == "" && val.Type == cell.TypeEmpty {
+	if oc.formula == "" && oc.dataTable == nil && val.Type == cell.TypeEmpty {
 		if s := snap.CellStyles[oc.coord]; s != 0 {
 			return `<c r="` + ref + `" s="` + strconv.FormatUint(uint64(s), 10) + `"/>`
 		}
 		return ""
 	}
 
-	if oc.formula != "" {
+	if oc.formula == "" && oc.dataTable != nil {
+		inner = dataTableFormulaXML(*oc.dataTable)
+		switch val.Type {
+		case cell.TypeNumber:
+			inner += "<v>" + formatNumber(val.Num) + "</v>"
+		case cell.TypeBool:
+			attr = ` t="b"`
+			inner += "<v>" + boolNumber(val.Bool) + "</v>"
+		case cell.TypeString:
+			attr = ` t="str"`
+			inner += "<v>" + esc(encodeOOXMLText(snap.In.Get(val.Handle))) + "</v>"
+		case cell.TypeError:
+			attr = ` t="e"`
+			inner += "<v>" + esc(val.Err.Literal()) + "</v>"
+		}
+	} else if oc.formula != "" {
 		encoded := encodeOOXMLText(oc.formula)
 		if rect, ok := snap.ArrayRefs[oc.coord]; ok {
 			inner = `<f t="array" ref="` + rangeRef(rect.R1, rect.C1, rect.R2, rect.C2) + `">` + esc(encoded) + "</f>"
@@ -868,8 +1038,23 @@ func workbookXML(snap *engine.Snapshot, sheetRelIDs []string, extraElements []st
 	if snap.Date1904 && !hasWorkbookPr {
 		addSeg(workbookChildOrder["workbookPr"], `<workbookPr date1904="1"/>`)
 	}
-	if snap.StructureProtected {
-		addSeg(workbookChildOrder["workbookProtection"], `<workbookProtection lockStructure="1"/>`)
+	if snap.StructureProtected || !snap.StructureHash.IsZero() || snap.LockWindows || snap.LockRevision {
+		var wp strings.Builder
+		wp.WriteString(`<workbookProtection`)
+		if snap.StructureProtected {
+			wp.WriteString(` lockStructure="1"`)
+		}
+		if snap.LockWindows {
+			wp.WriteString(` lockWindows="1"`)
+		}
+		if snap.LockRevision {
+			wp.WriteString(` lockRevision="1"`)
+		}
+		appendPasswordHashAttrs(&wp, snap.StructureHash,
+			"workbookPassword", "workbookAlgorithmName", "workbookHashValue",
+			"workbookSaltValue", "workbookSpinCount")
+		wp.WriteString(`/>`)
+		addSeg(workbookChildOrder["workbookProtection"], wp.String())
 	}
 	var sheets strings.Builder
 	sheets.WriteString(`<sheets>`)

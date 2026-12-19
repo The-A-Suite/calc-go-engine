@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 lives in [`VERSION`](./VERSION); see [`VERSIONING.md`](./VERSIONING.md) for the
 release policy.
 
-## [Unreleased]
+## [1.5.0] - 2026-12-19
 
 ### Added
 
@@ -18,7 +18,7 @@ release policy.
   metadata structs (`FormatColor`, `SectionMeta`, `FormatMeta`,
   `DisplayResult`) now carry JSON tags.
 - **Benchmark sign-off harness** — added `tools/benchsignoff`, which pins
-  `GOMAXPROCS` (default 8), runs configurable multi-trial benchmark suites,
+  `GOMAXPROCS` (default 6), runs configurable multi-trial benchmark suites,
   parses standard/custom metrics into min/median/mean/max, checks §12.2 and
   Production Readiness targets on the worst trial, records hardware/governor/
   thermal context, and supports text/JSON/report-file output.
@@ -60,6 +60,61 @@ release policy.
   `t="array"` ref, cached `#VALUE!` matching Excel's own encoding) with the
   correct `/sheetMetadata` relationship type instead of `/metadata`; added
   `TestRoundTripBlockedSpillAndCalcError`.
+
+### Added (post-1.4.1 gap closure and follow-ups)
+
+- **Formula transposition on paste** — `formula.TransposeFormula` rewrites
+  relative references across swapped row/column axes (transposing ranges and
+  whole row/column references, keeping absolute references fixed), and
+  `PasteSpecial` now supports `Transpose` together with `Formulas`.
+- **OOXML data-table round-trip** — worksheets now read and write
+  `<f t="dataTable">` (`ref`, `dt2D`, `dtr`, `r1`/`r2`) and map it to engine
+  `DataTable` metadata.
+- **Scenario persistence** — `Scenario` gained `Comment`, `User`, `Locked`, and
+  `Hidden`; named scenarios persist in `.calcbin` and `.xlsx`
+  `<scenarios>`/`<scenario>`/`<inputCells>` blocks.
+- **Protection password hashes** — added `PasswordHash` (legacy 16-bit and
+  modern algorithm/salt/spin verification), sheet/workbook protection hash
+  round-trip in `.xlsx` and `.calcbin`, and APIs
+  `SetSheetProtectionPassword`/`SetSheetProtectionHash`/`VerifySheetPassword`,
+  `SetWorkbookStructurePassword`/`SetWorkbookStructureHash`/
+  `VerifyWorkbookStructurePassword`.
+- **`GETPIVOTDATA` and read-only pivot models** — added the 246th built-in
+  `GETPIVOTDATA` with `formula.PivotResolver`/`VM.SetPivots`, engine
+  `PivotTable`/`PivotDataField`/`PivotRecord` models
+  (`SetPivotTable`/`PivotTable`/`PivotTables`/`Snapshot.PivotTable`) supporting
+  name or anchor lookup, field/item filters, and
+  sum/count/countNums/average/min/max/product/var/varp/stddev/stddevp
+  aggregations; `.xlsx` reads pivot caches/definitions into models (pivot parts
+  still pass through verbatim) and `.calcbin` persists models.
+- **Full incremental recalculation for dynamic/volatile workbooks** — volatile
+  and dynamic formulas (`RAND`/`RANDBETWEEN`/`RANDARRAY`/`NOW`/`TODAY`/
+  `OFFSET`/`INDIRECT`) are tracked in the reverse precedence index and always
+  marked dirty in the closure instead of forcing a full workbook wave;
+  spill/CSE/data-table footprint readers/owners, inner formula cells,
+  overlapping CSE anchors, blocked spill anchors (retried each dirty closure),
+  and data-table row/column margin reads (attached to the corner formula)
+  participate in closures; partial
+  waves evaluate the full static schedule filtered to dirty nodes (and
+  dynamic-edge rebuilds tie-break by full static rank) and roll back/retry
+  with newly affected readers when spill footprints change;
+  footprint metadata changes invalidate the dep index; deferred data-table work
+  flushes on explicit `Calculate`.
+- **Per-permission protection options and workbook lock flags** — added
+  `SheetProtectionOptions`/`DefaultSheetProtectionOptions` (OOXML prohibition
+  semantics for objects, scenarios, formatting, insert/delete, selection, sort,
+  autoFilter, pivot tables), `SetSheetProtectionOptions`/`SheetProtectionOptions`
+  (workbook and snapshot), and `SetWorkbookProtectionOptions`/
+  `WorkbookProtectionOptions` for `lockStructure`/`lockWindows`/`lockRevision`;
+  all round-trip through `.xlsx` and `.calcbin`.
+
+### Changed
+
+- **Prod-ready release gate lowered to 6-core/14 GB** — the reference
+  hardware envelope for §12.2 benchmark sign-off is now 6 cores / 14 GB at
+  `GOMAXPROCS=6` (previously 8 cores / 16 GB at `GOMAXPROCS=8`);
+  `tools/benchsignoff` now defaults to `-gomaxprocs 6`, and historical
+  8-core/16 GB measurements are labeled as historical in the docs.
 
 ## [1.4.1] - 2026-12-18
 

@@ -265,6 +265,8 @@ func init() {
 	registerRefFn("INDEX", 2, 3, false, builtinIndex)
 	register("CELL", 1, 2, builtinCell)
 	funcTable[len(funcTable)-1].RefArg1 = true
+	register("GETPIVOTDATA", 2, -1, builtinGetPivotData)
+	funcTable[len(funcTable)-1].RefArg1 = true
 	registerRef("SHEET", 0, 1, builtinSheet)
 	registerRef("SHEETS", 0, 1, builtinSheets)
 	registerRef("FORMULATEXT", 1, 1, builtinFormulaText)
@@ -327,7 +329,7 @@ func init() {
 		"AND", "OR", "XOR", "TYPE",
 		"GCD", "LCM",
 		"MATCH", "LOOKUP", "VLOOKUP", "HLOOKUP", "XLOOKUP", "XMATCH", "INDEX",
-		"CELL", "SHEET", "SHEETS", "FORMULATEXT", "ISFORMULA",
+		"CELL", "SHEET", "SHEETS", "FORMULATEXT", "ISFORMULA", "GETPIVOTDATA",
 		"ISREF", "AREAS", "SINGLE",
 		"ROWS", "COLUMNS", "ROW", "COLUMN",
 		"NPV", "IRR", "MIRR", "XNPV", "XIRR",

@@ -92,7 +92,7 @@ formula package owns all parsing/evaluation semantics.
 ├── README.md                 # Project overview, status, quickstart, doc links
 ├── CONTRIBUTING.md           # Build/test workflow, adding functions, oracle
 ├── CHANGELOG.md              # Keep a Changelog history
-├── VERSION                   # Current version (1.4.1)
+├── VERSION                   # Current version (1.5.0)
 ├── VERSIONING.md             # Semantic versioning & release checklist
 ├── LICENSE                   # PolyForm Internal Use License 1.0.0
 ├── go.mod                    # Module path + Go 1.27.5
@@ -306,7 +306,8 @@ with `SelfName` for defined-name and LET recursion.
 - Excel coercion/error propagation; spreadsheet errors are values, never Go
   panics.
 - Eager, lazy-thunk, reference-returning (`RefFn`), and array-aware built-in
-  dispatch; function registry with 245 built-ins.
+  dispatch; function registry with 246 built-ins (including `GETPIVOTDATA`
+  through an optional `formula.PivotResolver`).
 - Array lifting/broadcasting; element-wise errors; `IF`/`IFERROR`/`IFNA`
   per-element semantics; array-aware reducers.
 - Dynamic dependency recording (`INDIRECT`/`OFFSET`/`INDEX`) through dynamic
@@ -354,10 +355,16 @@ The engine tracks:
 - Closure-captured cell dependencies so host formulas dirty when captured
   cells change.
 
-Incremental recalculation builds a reverse precedence index and computes the
-dirty closure from changed cells/metadata; volatile/dynamic programs or
-array/spill/CSE footprints fall back to full waves. `Precedents`/`Dependents`
-diagnostics expose graph relationships.
+Incremental recalculation builds a reverse precedence index (including
+spill/CSE/data-table footprint readers/owners, inner formulas, blocked-spill
+anchors, and data-table margin dependencies) and computes the dirty closure
+from changed cells/metadata; volatile/dynamic cells reseed each wave and
+converge through dynamic passes, while spill-footprint growth expands and
+retries the partial closure. Partial waves evaluate dirty nodes in the full
+static schedule's task order (and dynamic-edge rebuilds tie-break by full
+static-schedule rank) so overlapping footprints and cyclic SCCs keep
+cold-recalculation parity. `Precedents`/`Dependents` diagnostics expose graph
+relationships.
 
 ### 6.2 Calculation modes and waves
 
@@ -545,7 +552,7 @@ snapshots remain immutable throughout writes via copy-on-write.
   - `oracle reopen-check` validates desktop Excel reopen results.
   - `run.sh`/`reopen.sh` orchestrate Linux↔VM execution.
 - **Benchmark sign-off (`tools/benchsignoff`):** runs `go test -bench` across
-  `cell`/`engine`/`formula`/`storage` with a pinned `GOMAXPROCS` (default 8),
+  `cell`/`engine`/`formula`/`storage` with a pinned `GOMAXPROCS` (default 6),
   configurable trial count/benchtime/regex, parses standard and custom metrics,
   computes min/median/mean/max per metric, checks §12.2/blocker targets on the
   worst trial, and records Go/CPU/memory/governor/temperature context; supports
@@ -573,7 +580,7 @@ snapshots remain immutable throughout writes via copy-on-write.
 
 ## 13. Production-readiness architecture checklist
 
-The engine is production-ready only when all Production Readiness Blockers are
+The engine is production-ready once all Production Readiness Blockers are
 green in CI on the golden corpus under `-race`:
 
 - Correctness (silent wrong answers): dynamic deps, volatile memo scope,
@@ -594,6 +601,6 @@ green in CI on the golden corpus under `-race`:
 - Resource limits: `MaxArrayCells`, `MaxTailIterations`, `MaxNestingDepth`,
   1M-cell heap/GC targets.
 
-Current status and remaining sign-off are tracked in
+Current status and gate evidence are tracked in
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); test evidence is in
 [TEST_PLAN.md](TEST_PLAN.md).

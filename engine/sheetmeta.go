@@ -16,22 +16,26 @@ type MergeRange struct {
 
 // SheetMeta holds per-sheet layout metadata.
 type SheetMeta struct {
-	Merges     []MergeRange
-	ColWidths  map[uint32]float64 // zero-based column -> width in characters
-	RowHeights map[uint32]float64 // zero-based row -> height in points
-	HiddenRows map[uint32]bool    // zero-based row -> hidden
-	HiddenCols map[uint32]bool    // zero-based column -> hidden
-	FreezeRows uint32             // rows frozen above the view
-	FreezeCols uint32             // columns frozen left of the view
-	Protected  bool               // sheet protection flag
+	Merges            []MergeRange
+	ColWidths         map[uint32]float64      // zero-based column -> width in characters
+	RowHeights        map[uint32]float64      // zero-based row -> height in points
+	HiddenRows        map[uint32]bool         // zero-based row -> hidden
+	HiddenCols        map[uint32]bool         // zero-based column -> hidden
+	FreezeRows        uint32                  // rows frozen above the view
+	FreezeCols        uint32                  // columns frozen left of the view
+	Protected         bool                    // sheet protection flag
+	ProtectionHash    PasswordHash            // optional sheet protection password hash
+	ProtectionOptions *SheetProtectionOptions // optional per-permission OOXML flags
 }
 
 func (m SheetMeta) clone() SheetMeta {
 	out := SheetMeta{
-		Merges:     append([]MergeRange(nil), m.Merges...),
-		FreezeRows: m.FreezeRows,
-		FreezeCols: m.FreezeCols,
-		Protected:  m.Protected,
+		Merges:            append([]MergeRange(nil), m.Merges...),
+		FreezeRows:        m.FreezeRows,
+		FreezeCols:        m.FreezeCols,
+		Protected:         m.Protected,
+		ProtectionHash:    m.ProtectionHash,
+		ProtectionOptions: cloneSheetProtectionOptions(m.ProtectionOptions),
 	}
 	if len(m.ColWidths) > 0 {
 		out.ColWidths = make(map[uint32]float64, len(m.ColWidths))
@@ -98,9 +102,11 @@ func (wb *Workbook) SetSheetMeta(sheet uint16, meta SheetMeta) error {
 		return ErrSheetProtected
 	}
 	clean := SheetMeta{
-		FreezeRows: meta.FreezeRows,
-		FreezeCols: meta.FreezeCols,
-		Protected:  meta.Protected,
+		FreezeRows:        meta.FreezeRows,
+		FreezeCols:        meta.FreezeCols,
+		Protected:         meta.Protected,
+		ProtectionHash:    meta.ProtectionHash,
+		ProtectionOptions: cloneSheetProtectionOptions(meta.ProtectionOptions),
 	}
 	if clean.FreezeRows > cell.MaxRows || clean.FreezeCols > cell.MaxCols {
 		return fmt.Errorf("engine: freeze pane out of range")

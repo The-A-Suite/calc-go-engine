@@ -38,6 +38,9 @@ type calcBinPayload struct {
 	IterateDelta         float64
 	PrecisionAsDisplayed bool
 	StructureProtected   bool
+	StructureHash        PasswordHash
+	LockWindows          bool
+	LockRevision         bool
 	Workers              int
 	InputLocale          format.InputLocale
 	StylesXML            []byte
@@ -53,6 +56,8 @@ type calcBinPayload struct {
 	Spills               []calcBinRect
 	ArrayRects           []calcBinRect
 	DataTables           []DataTable
+	Scenarios            []calcBinScenario
+	Pivots               []calcBinPivot
 	Extras               PackageExtras
 	Epoch                uint64
 	RandomSeed           uint64
@@ -114,6 +119,39 @@ type calcBinRect struct {
 	C2          uint32
 }
 
+type calcBinScenario struct {
+	Name    string
+	Comment string
+	User    string
+	Locked  bool
+	Hidden  bool
+	Inputs  []calcBinScenarioInput
+}
+
+type calcBinScenarioInput struct {
+	Sheet uint16
+	Row   uint32
+	Col   uint32
+	Value calcBinCell
+}
+
+type calcBinPivot struct {
+	Name       string
+	Sheet      uint16
+	R1, C1     uint32
+	R2, C2     uint32
+	Fields     []string
+	RowFields  []string
+	ColFields  []string
+	DataFields []PivotDataField
+	Records    [][]calcBinPivotValue
+}
+
+type calcBinPivotValue struct {
+	Field string
+	Value calcBinCell
+}
+
 func encodeCellValue(v cell.CellValue, resolve func(uint32) string) calcBinCell {
 	out := calcBinCell{
 		Type: uint8(v.Type),
@@ -155,6 +193,9 @@ func MarshalCalcBin(wb *Workbook) ([]byte, error) {
 		IterateDelta:         wb.iterateDelta,
 		PrecisionAsDisplayed: wb.precisionAsDisplayed,
 		StructureProtected:   wb.structureProtected,
+		StructureHash:        wb.structureHash,
+		LockWindows:          wb.lockWindows,
+		LockRevision:         wb.lockRevision,
 		Workers:              wb.workers,
 		InputLocale:          wb.inputLocale,
 		StylesXML:            wb.stylesXML,
@@ -282,6 +323,51 @@ func MarshalCalcBin(wb *Workbook) ([]byte, error) {
 	for _, a := range tableAnchors {
 		payload.DataTables = append(payload.DataTables, wb.dataTables[a].clone())
 	}
+	for _, sc := range wb.scenariosListLocked() {
+		cs := calcBinScenario{
+			Name:    sc.Name,
+			Comment: sc.Comment,
+			User:    sc.User,
+			Locked:  sc.Locked,
+			Hidden:  sc.Hidden,
+		}
+		for _, in := range sc.Inputs {
+			cs.Inputs = append(cs.Inputs, calcBinScenarioInput{
+				Sheet: in.Coord.Sheet(),
+				Row:   in.Coord.Row(),
+				Col:   in.Coord.Col(),
+				Value: encodeCellValue(in.Value, wb.in.Get),
+			})
+		}
+		payload.Scenarios = append(payload.Scenarios, cs)
+	}
+	for _, p := range wb.pivotsListLocked() {
+		cp := calcBinPivot{
+			Name:       p.Name,
+			Sheet:      p.Sheet,
+			R1:         p.R1,
+			C1:         p.C1,
+			R2:         p.R2,
+			C2:         p.C2,
+			Fields:     p.Fields,
+			RowFields:  p.RowFields,
+			ColFields:  p.ColFields,
+			DataFields: p.DataFields,
+		}
+		for _, rec := range p.Records {
+			keys := make([]string, 0, len(rec))
+			for k := range rec {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			row := make([]calcBinPivotValue, 0, len(keys))
+			for _, k := range keys {
+				row = append(row, calcBinPivotValue{Field: k, Value: encodeCellValue(rec[k], wb.in.Get)})
+			}
+			cp.Records = append(cp.Records, row)
+		}
+		payload.Pivots = append(payload.Pivots, cp)
+	}
 
 	var raw bytes.Buffer
 	if err := gob.NewEncoder(&raw).Encode(&payload); err != nil {
@@ -353,6 +439,9 @@ func UnmarshalCalcBin(data []byte) (*Workbook, error) {
 	wb.iterateDelta = payload.IterateDelta
 	wb.precisionAsDisplayed = payload.PrecisionAsDisplayed
 	wb.structureProtected = payload.StructureProtected
+	wb.structureHash = payload.StructureHash
+	wb.lockWindows = payload.LockWindows
+	wb.lockRevision = payload.LockRevision
 	if payload.Workers > 0 {
 		wb.workers = payload.Workers
 	}
@@ -371,6 +460,56 @@ func UnmarshalCalcBin(data []byte) (*Workbook, error) {
 		}
 		id, _ := wb.in.TryIntern(s)
 		return id
+	}
+	for _, cs := range payload.Scenarios {
+		display, key, err := normalizeScenarioName(cs.Name)
+		if err != nil {
+			return nil, fmt.Errorf("engine: calcbin scenario: %w", err)
+		}
+		sc := Scenario{
+			Name:    display,
+			Comment: cs.Comment,
+			User:    cs.User,
+			Locked:  cs.Locked,
+			Hidden:  cs.Hidden,
+		}
+		for _, in := range cs.Inputs {
+			sc.Inputs = append(sc.Inputs, ScenarioInput{
+				Coord: cell.MakeCoord(in.Sheet, in.Row, in.Col),
+				Value: decodeCellValue(in.Value, intern),
+			})
+		}
+		if err := wb.validateScenarioInputsLocked(sc.Inputs); err != nil {
+			return nil, fmt.Errorf("engine: calcbin scenario %q: %w", display, err)
+		}
+		sort.Slice(sc.Inputs, func(i, j int) bool { return sc.Inputs[i].Coord < sc.Inputs[j].Coord })
+		wb.scenarios[key] = sc
+	}
+	for _, cp := range payload.Pivots {
+		display, key, err := normalizePivotName(cp.Name)
+		if err != nil {
+			return nil, fmt.Errorf("engine: calcbin pivot: %w", err)
+		}
+		p := PivotTable{
+			Name:       display,
+			Sheet:      cp.Sheet,
+			R1:         cp.R1,
+			C1:         cp.C1,
+			R2:         cp.R2,
+			C2:         cp.C2,
+			Fields:     append([]string(nil), cp.Fields...),
+			RowFields:  append([]string(nil), cp.RowFields...),
+			ColFields:  append([]string(nil), cp.ColFields...),
+			DataFields: append([]PivotDataField(nil), cp.DataFields...),
+		}
+		for _, row := range cp.Records {
+			rec := make(PivotRecord, len(row))
+			for _, kv := range row {
+				rec[kv.Field] = decodeCellValue(kv.Value, intern)
+			}
+			p.Records = append(p.Records, rec)
+		}
+		wb.pivots[key] = p
 	}
 	for _, c := range payload.Cells {
 		coord := cell.MakeCoord(c.Sheet, c.Row, c.Col)

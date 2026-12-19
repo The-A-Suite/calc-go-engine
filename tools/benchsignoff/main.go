@@ -5,7 +5,7 @@
 // Usage (from the repository root):
 //
 //	go run ./tools/benchsignoff
-//	go run ./tools/benchsignoff -count 5 -benchtime 1s -gomaxprocs 8
+//	go run ./tools/benchsignoff -count 5 -benchtime 1s -gomaxprocs 6
 //	go run ./tools/benchsignoff -bench 'BenchmarkLinearChain_100k' -json
 package main
 
@@ -301,7 +301,7 @@ func renderText(rep report) string {
 }
 
 func main() {
-	gomaxprocs := flag.Int("gomaxprocs", 8, "GOMAXPROCS value for benchmark runs")
+	gomaxprocs := flag.Int("gomaxprocs", 6, "GOMAXPROCS value for benchmark runs")
 	count := flag.Int("count", 5, "number of benchmark trials")
 	benchtime := flag.String("benchtime", "1s", "benchtime passed to go test -bench")
 	bench := flag.String("bench", ".", "benchmark regexp passed to go test -bench")

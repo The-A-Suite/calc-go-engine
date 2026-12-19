@@ -17,6 +17,7 @@ type sheetEvents struct {
 	protection func(p xmlSheetProtection)
 	merge      func(mc xmlMergeCell)
 	tablePart  func(tp xmlTablePart)
+	scenarios  func(sc xmlScenarios)
 }
 
 // streamSheet decodes a worksheet part with a streaming XML token reader instead
@@ -101,6 +102,15 @@ func streamSheet(data []byte, skipValues bool, ev sheetEvents) error {
 				continue
 			}
 			switch {
+			case depth == 2 && name == "scenarios":
+				var sc xmlScenarios
+				if err := dec.DecodeElement(&sc, &t); err != nil {
+					return err
+				}
+				if ev.scenarios != nil {
+					ev.scenarios(sc)
+				}
+				continue
 			case depth == 2 && name == "sheetProtection":
 				var sp xmlSheetProtection
 				if err := dec.DecodeElement(&sp, &t); err != nil {
@@ -225,6 +235,11 @@ func attrFloat64(se xml.StartElement, local string) float64 {
 		return 0
 	}
 	return f
+}
+
+func parseXMLBool(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "1" || strings.EqualFold(v, "true")
 }
 
 func attrBool(se xml.StartElement, local string) bool {
