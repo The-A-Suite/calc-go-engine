@@ -293,6 +293,9 @@ if err == nil {
 
 ## Documentation
 
+- [How to Use (Tutorial)](HOW_TO_USE.md) — step-by-step tutorial with runnable
+  examples for workbooks, formulas, editing, what-if, pivots, formatting,
+  protection, persistence, and analytics.
 - [Project Specifications](docs/PROJECT_SPECIFICATIONS.md) — functional and
   non-functional requirements, UI/UX design, data storage design, API spec.
 - [Architecture and Structure](docs/ARCHITECTURE_AND_STRUCTURE.md) — system
